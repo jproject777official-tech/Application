@@ -3,17 +3,17 @@ const API_URL = window.MIMUSA_API_URL || "https://mimusa-api.jproject777official
 
 const INSTITUTIONS = {
   mimusa: {
-    name: "MI Muhammadiyah 01 Ledoktempuro",
-    shortName: "MIMUSA Ledoktempuro",
+    name: "MADRASAH IBTIDAIYAH MUHAMMADIYAH 01 LEDOKTEMPURO,
+    shortName: "MADRASAH IBTIDAIYAH MUHAMMADIYAH 01 LEDOKTEMPuro",
     address1: "Jl. Kyai Pandan RT 02 RW 01 Desa Ledoktempuro Kecamatan Randuagung",
     address2: "Kabupaten Lumajang 67354.",
     logo: "logo.png"
   },
   buwek: {
-    name: "MI MUHAMMADIYAH BUWEK",
-    shortName: "MI Muhammadiyah Buwek",
-    address1: "Jl. Masjid Dusun Stasiun Desa Buwek",
-    address2: "",
+    name: "MADRASAH IBTIDAIYAH MUHAMMADIYAH BUWEK",
+    shortName: "MADRASAH IBTIDAIYAH MUHAMMADIYAH BUWEK",
+    address1: "Jl. Masjid Dusun Stasiun Desa Buwek Kecamatan Randuagung",
+    address2: "Kabupaten Lumajang 67354.",
     logo: null
   }
 };
