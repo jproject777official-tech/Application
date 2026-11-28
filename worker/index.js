@@ -282,8 +282,8 @@ class GeminiRouter {
       tried.add(key.index);
 
       for (let attempt = 0; attempt < 3; attempt++) {
+        const startedAt = Date.now();
         try {
-          const startedAt = Date.now();
           let response;
           try {
             response = await fetch(GEMINI_URL, {
