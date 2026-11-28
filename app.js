@@ -172,7 +172,7 @@ body{font-family:'Times New Roman',serif;max-width:215mm;margin:0 auto;padding:2
 <div class="no-print" style="margin-bottom:20px;display:flex;gap:10px;"><button onclick="window.print()" style="padding:10px;cursor:pointer;font-size:14px;">🖨️ Cetak / Simpan PDF</button></div>
 <div id="source-html">
 <table class="kop-table"><tr><td width="120" align="center">${logoHtml}</td>
-<td align="center" style="padding-left:4px;"><h4>MAJELIS PENDIDIKAN DASAR MENENGAH DAN PNF</h4><h4>MUHAMMADIYAH KECAMATAN RANDUAGUNG</h4><h4>${esc(institution.name)}</h4><small>${addressHtml}</small></td></tr></table>
+<td align="center" style="padding-left:4px;"><h4>MAJELIS PENDIDIKAN DASAR MENENGAH DAN PNF</h4><h4>MUHAMMADIYAH KECAMATAN RANDUAGUNG</h4><h4>${esc(institution.name)}</h4>${addressHtml}</td></tr></table>
 <div class="judul-ujian">${title}</div>
 <table class="identitas-ujian"><tr><td width="150">MATA PELAJARAN</td><td width="10">:</td><td width="250">${mapel.toUpperCase()}</td><td width="100">NAMA</td><td width="10">:</td><td>.........................</td></tr>
 <tr><td>KELAS</td><td>:</td><td>${kelas}</td><td>NILAI</td><td>:</td><td>.........................</td></tr>
