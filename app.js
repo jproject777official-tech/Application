@@ -3,8 +3,8 @@ const API_URL = window.MIMUSA_API_URL || "https://mimusa-api.jproject777official
 
 const INSTITUTIONS = {
   mimusa: {
-    name: "MADRASAH IBTIDAIYAH MUHAMMADIYAH 01 LEDOKTEMPURO,
-    shortName: "MADRASAH IBTIDAIYAH MUHAMMADIYAH 01 LEDOKTEMPuro",
+    name: "MADRASAH IBTIDAIYAH MUHAMMADIYAH 01 LEDOKTEMPURO",
+    shortName: "MADRASAH IBTIDAIYAH MUHAMMADIYAH 01 LEDOKTEMPURO",
     address1: "Jl. Kyai Pandan RT 02 RW 01 Desa Ledoktempuro Kecamatan Randuagung",
     address2: "Kabupaten Lumajang 67354.",
     logo: "logo.png"
