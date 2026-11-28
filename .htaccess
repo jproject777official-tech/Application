@@ -1,0 +1,4 @@
+Options -Indexes
+<FilesMatch "^(config\.php|api_counter\.txt|.*\.original\.(php|txt))$">
+    Require all denied
+</FilesMatch>
