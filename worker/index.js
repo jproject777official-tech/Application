@@ -5,6 +5,8 @@ const MAX_IMAGE_BYTES = 2 * 1024 * 1024;
 const MAX_TOTAL_BYTES = 10 * 1024 * 1024;
 const ALLOWED_MIME = new Set(["image/jpeg","image/png","image/webp","image/gif"]);
 const ALLOWED_ORIGIN = "https://jproject777official-tech.github.io";
+const KEY_NAMES = Array.from({length: 10}, (_, i) => `GEMINI_API_KEY_${i + 1}`);
+const KEY_COOLDOWN_MS = 30_000;
 
 function corsHeaders(origin) {
   const allowed = origin === ALLOWED_ORIGIN ? origin : ALLOWED_ORIGIN;
@@ -76,27 +78,80 @@ function validateResult(data, pgCount, uraianCount, imageCount) {
   }
   return data;
 }
+const keyCooldowns = new Map();
+
+function getGeminiKeys(env) {
+  return KEY_NAMES.map((name, index) => ({name, index, value: env[name]}))
+    .filter(x => typeof x.value === "string" && x.value.trim());
+}
+
+function pickKeyOrder(keys) {
+  const now = Date.now();
+  const ready = keys.filter(k => !keyCooldowns.has(k.index) || keyCooldowns.get(k.index) <= now);
+  const cooled = keys.filter(k => !ready.includes(k));
+  return [...ready, ...cooled];
+}
+
+function markKeyCooldown(index) {
+  keyCooldowns.set(index, Date.now() + KEY_COOLDOWN_MS);
+}
+
 async function callGemini(env, payload) {
-  const key = env.GEMINI_API_KEY;
-  if (!key) throw new Error("GEMINI_API_KEY belum diatur pada Worker Secret.");
-  let delay = 1200;
-  for (let attempt=0; attempt<4; attempt++) {
-    const response = await fetch(GEMINI_URL, {
-      method:"POST",
-      headers:{"Content-Type":"application/json","x-goog-api-key":key},
-      body:JSON.stringify(payload)
-    });
-    const body = await response.json().catch(()=>null);
-    if (response.ok) return body;
-    if (![429,500,502,503,504].includes(response.status) || attempt === 3) {
-      const msg = body?.error?.message || "Gemini API gagal.";
-      const err = new Error(msg); err.status = response.status; throw err;
-    }
-    const retryAfter = Number(response.headers.get("Retry-After"));
-    await new Promise(r => setTimeout(r, Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter*1000 : delay));
-    delay = Math.min(delay*2, 12000);
+  const keys = getGeminiKeys(env);
+  if (!keys.length) {
+    throw new Error("Minimal satu GEMINI_API_KEY_1..GEMINI_API_KEY_10 harus diatur pada Worker Secret.");
   }
-  throw new Error("Gemini API tidak tersedia.");
+
+  const ordered = pickKeyOrder(keys);
+  let lastError = null;
+
+  for (const key of ordered) {
+    let delay = 1200;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        const response = await fetch(GEMINI_URL, {
+          method:"POST",
+          headers:{"Content-Type":"application/json","x-goog-api-key":key.value},
+          body:JSON.stringify(payload)
+        });
+        const body = await response.json().catch(() => null);
+
+        if (response.ok) return body;
+
+        const transient = [429,500,502,503,504].includes(response.status);
+        if (!transient) {
+          const msg = body?.error?.message || "Gemini API gagal.";
+          const err = new Error(msg);
+          err.status = response.status;
+          throw err;
+        }
+
+        lastError = new Error(body?.error?.message || `Gemini API HTTP ${response.status}.`);
+        lastError.status = response.status;
+
+        if (response.status === 429 || attempt === 2) {
+          markKeyCooldown(key.index);
+          break;
+        }
+
+        const retryAfter = Number(response.headers.get("Retry-After"));
+        await new Promise(r => setTimeout(
+          r,
+          Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter * 1000 : delay
+        ));
+        delay = Math.min(delay * 2, 8000);
+      } catch (err) {
+        if (err?.status && ![429,500,502,503,504].includes(err.status)) throw err;
+        lastError = err;
+        markKeyCooldown(key.index);
+        break;
+      }
+    }
+  }
+
+  const err = lastError || new Error("Semua Gemini API key sedang tidak tersedia.");
+  if (!err.status) err.status = 429;
+  throw err;
 }
 export default {
   async fetch(request, env) {
