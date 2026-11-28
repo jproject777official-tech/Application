@@ -6,22 +6,65 @@
 <title>Generator Soal - Madrasah AI</title>
 <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.1/font/bootstrap-icons.css">
-<link href="https://fonts.googleapis.com/css2?family=Nunito:wght@400;600;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Nunito:wght@400;600;700;800&display=swap" rel="stylesheet">
 <style>
 body{background:url('tech_bg_abstract.png') no-repeat center center fixed;background-size:cover;font-family:'Nunito',sans-serif;min-height:100vh;display:flex;flex-direction:column;position:relative}
-body::before{content:"";position:fixed;top:0;left:0;width:100%;height:100%;background:rgba(11,26,48,.75);z-index:-1;pointer-events:none}
+body::before{content:"";position:fixed;inset:0;background:rgba(11,26,48,.75);z-index:-1;pointer-events:none}
 .container{flex:1;z-index:1;position:relative}.card{border:1px solid rgba(255,255,255,.15);border-radius:15px;box-shadow:0 20px 50px rgba(0,0,0,.4);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);background:rgba(255,255,255,.88)}
 .card-header{background-color:transparent;border-bottom:1px solid rgba(0,0,0,.08);color:#333;padding:20px}.card-header h4{font-weight:800;margin:0;background:linear-gradient(135deg,#0052d4,#4364f7);-webkit-background-clip:text;-webkit-text-fill-color:transparent;letter-spacing:.5px}
 .btn-primary{background:linear-gradient(135deg,#0052d4,#4364f7,#6fb1fc);border:none;transition:all .3s ease;box-shadow:0 4px 15px rgba(67,100,247,.3);border-radius:8px}.btn-primary:hover{transform:translateY(-2px);box-shadow:0 8px 25px rgba(67,100,247,.5);background:linear-gradient(135deg,#0044b3,#3651c9,#5c99e6)}
 .form-control,.form-select{background-color:rgba(255,255,255,.7);border:1px solid rgba(0,0,0,.1);border-radius:8px;padding:10px 15px;transition:all .3s ease}.form-control:focus,.form-select:focus{box-shadow:0 0 0 .25rem rgba(67,100,247,.2);border-color:#4364f7;background-color:#fff}.form-label{font-weight:600;color:#444}
 .footer{text-align:center;padding:20px;color:rgba(255,255,255,.9);font-size:.9rem;margin-top:auto;text-shadow:0 2px 4px rgba(0,0,0,.5)}
 #busy{display:none}.error-box{display:none}
+#institutionScreen{min-height:70vh;display:flex;align-items:center;justify-content:center}
+.institution-card{cursor:pointer;height:100%;transition:transform .25s ease,box-shadow .25s ease;border:1px solid rgba(255,255,255,.25)}
+.institution-card:hover{transform:translateY(-5px);box-shadow:0 18px 40px rgba(0,0,0,.3)}
+.institution-icon{width:90px;height:90px;border-radius:50%;display:flex;align-items:center;justify-content:center;margin:0 auto 18px;background:linear-gradient(135deg,#0052d4,#4364f7);color:#fff;font-size:42px}
+.app-shell{display:none}
 </style>
 </head>
 <body>
-<div class="container mt-5 mb-5">
+<div id="institutionScreen" class="container">
+  <div class="row justify-content-center w-100">
+    <div class="col-lg-9">
+      <div class="card shadow p-4 p-md-5">
+        <div class="text-center mb-4">
+          <div class="institution-icon"><i class="bi bi-building"></i></div>
+          <h2 class="fw-bold mb-2">Pilih Lembaga</h2>
+          <p class="text-muted mb-0">Silakan pilih lembaga pendidikan untuk membuat soal.</p>
+        </div>
+        <div class="row g-4">
+          <div class="col-md-6">
+            <button type="button" class="card institution-card w-100 text-start p-4" data-institution="mimusa">
+              <div class="text-center">
+                <i class="bi bi-mortarboard-fill fs-1 text-primary"></i>
+                <h4 class="fw-bold mt-3 mb-2">MI Muhammadiyah 01 Ledoktempuro</h4>
+                <p class="text-muted mb-0">MIMUSA Ledoktempuro</p>
+              </div>
+            </button>
+          </div>
+          <div class="col-md-6">
+            <button type="button" class="card institution-card w-100 text-start p-4" data-institution="buw ek".replace(/\s/g,'')>
+              <div class="text-center">
+                <i class="bi bi-mortarboard-fill fs-1 text-primary"></i>
+                <h4 class="fw-bold mt-3 mb-2">MI MUHAMMADIYAH BUWEK</h4>
+                <p class="text-muted mb-0">Dusun Stasiun, Desa Buwek</p>
+              </div>
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div id="appShell" class="container mt-5 mb-5 app-shell">
 <div class="row justify-content-center"><div class="col-md-8"><div class="card shadow">
-<div class="card-header text-center"><h4><i class="bi bi-file-earmark-text"></i> Aplikasi Pembuat Soal MIMUSA</h4></div>
+<div class="card-header text-center">
+  <button id="changeInstitutionBtn" type="button" class="btn btn-sm btn-outline-secondary float-start"><i class="bi bi-arrow-left"></i> Ganti Lembaga</button>
+  <h4><i class="bi bi-file-earmark-text"></i> Aplikasi Pembuat Soal</h4>
+  <div id="selectedInstitutionName" class="small text-muted mt-1"></div>
+</div>
 <div class="card-body p-4">
 <form id="generatorForm" enctype="multipart/form-data">
 <h5 class="mb-3 text-muted">1. Data Ujian</h5>
@@ -39,7 +82,7 @@ body::before{content:"";position:fixed;top:0;left:0;width:100%;height:100%;backg
 <div id="busy" class="alert alert-info"><i class="bi bi-hourglass-split"></i>&emsp;Sedang menyusun soal. Mohon tunggu...</div>
 <button id="submitBtn" type="submit" class="btn btn-primary w-100 py-2 fw-bold">Generate & Cetak Soal</button>
 </form></div></div></div></div></div>
-<div class="footer"><small>&copy; <span id="year"></span> MI Muhammadiyah 01 Ledoktempuro. All Rights Reserved.</small><br><small class="text-white-50">Developed Technology by J PROJECT </small></div>
+<div class="footer"><small>&copy; <span id="year"></span> <span id="footerInstitution">MI Muhammadiyah 01 Ledoktempuro</span>. All Rights Reserved.</small><br><small class="text-white-50">Developed Technology by J PROJECT </small></div>
 <script>document.getElementById('year').textContent=new Date().getFullYear();</script>
 <script src="app.js"></script>
 </body></html>
