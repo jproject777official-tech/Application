@@ -1,3 +1,5 @@
+import { DurableObject } from "cloudflare:workers";
+
 const MODEL = "gemini-2.5-flash";
 const GEMINI_URL = `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent`;
 const MAX_IMAGES = 10;
@@ -88,7 +90,7 @@ function getGeminiKeys(env) {
     .filter(x => typeof x.value === "string" && x.value.trim());
 }
 
-class GeminiRouter {
+class GeminiRouter extends DurableObject {
   constructor(ctx, env) {
     this.ctx = ctx;
     this.env = env;
