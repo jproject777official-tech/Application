@@ -4,13 +4,13 @@ const MAX_IMAGES = 10;
 const MAX_IMAGE_BYTES = 2 * 1024 * 1024;
 const MAX_TOTAL_BYTES = 10 * 1024 * 1024;
 const ALLOWED_MIME = new Set(["image/jpeg","image/png","image/webp","image/gif"]);
-const ALLOWED_ORIGIN = "https://jproject777official-tech.github.io";
+const ALLOWED_ORIGINS = new Set(["https://jproject777official-tech.github.io", "https://soal.jproject.my.id"]);
 const KEY_NAMES = Array.from({length: 10}, (_, i) => `GEMINI_API_KEY_${i + 1}`);
 const KEY_COOLDOWN_MS = 30_000;
 const MAX_CONCURRENT_GEMINI = 10;
 
 function corsHeaders(origin) {
-  const allowed = origin === ALLOWED_ORIGIN ? origin : ALLOWED_ORIGIN;
+  const allowed = ALLOWED_ORIGINS.has(origin) ? origin : "https://jproject777official-tech.github.io";
   return {
     "Access-Control-Allow-Origin": allowed,
     "Access-Control-Allow-Methods": "POST, OPTIONS",
