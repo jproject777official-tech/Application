@@ -296,12 +296,6 @@ class GeminiRouter {
             });
           } catch (networkErr) {
             const durationMs = Date.now() - startedAt;
-            this.recordKeyStat(key.index, {
-              success:false,
-              networkError:true,
-              error:networkErr?.message || "Network error",
-              durationMs
-            });
             console.log(JSON.stringify({
               event:"gemini_api_failure",
               key:`API_${key.index + 1}`,
@@ -384,6 +378,7 @@ class GeminiRouter {
           this.recordKeyStat(key.index, {
             success:false,
             status:err?.status || null,
+            networkError:!err?.status,
             error:err?.message || "Gemini API error",
             durationMs:Date.now() - startedAt,
             cooldown:true
