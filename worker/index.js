@@ -13,8 +13,8 @@ function corsHeaders(origin) {
   const allowed = origin === ALLOWED_ORIGIN ? origin : ALLOWED_ORIGIN;
   return {
     "Access-Control-Allow-Origin": allowed,
-    "Access-Control-Allow-Methods": "POST, OPTIONS",
-    "Access-Control-Allow-Headers": "Content-Type",
+    "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+    "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Admin-Token",
     "Vary": "Origin"
   };
 }
@@ -92,12 +92,98 @@ class GeminiRouter {
   constructor(ctx, env) {
     this.ctx = ctx;
     this.env = env;
+    this.initStats();
     this.queue = [];
     this.active = 0;
     this.nextKeyCursor = 0;
     this.keyCooldowns = new Map();
     this.activeKeys = new Set();
     this.wakeTimer = null;
+  }
+
+  initStats() {
+    this.ctx.storage.sql.exec(`
+      CREATE TABLE IF NOT EXISTS gemini_key_stats (
+        key_index INTEGER PRIMARY KEY,
+        total_requests INTEGER NOT NULL DEFAULT 0,
+        success INTEGER NOT NULL DEFAULT 0,
+        failures INTEGER NOT NULL DEFAULT 0,
+        rate_429 INTEGER NOT NULL DEFAULT 0,
+        server_5xx INTEGER NOT NULL DEFAULT 0,
+        network_errors INTEGER NOT NULL DEFAULT 0,
+        last_status INTEGER,
+        last_error TEXT,
+        last_used_at INTEGER,
+        last_duration_ms INTEGER,
+        cooldown_count INTEGER NOT NULL DEFAULT 0,
+        updated_at INTEGER NOT NULL
+      )
+    `);
+  }
+
+  recordKeyStat(keyIndex, result = {}) {
+    const now = Date.now();
+    const status = Number.isInteger(result.status) ? result.status : null;
+    const success = result.success ? 1 : 0;
+    const failure = result.success ? 0 : 1;
+    const rate429 = status === 429 ? 1 : 0;
+    const server5xx = status >= 500 && status <= 599 ? 1 : 0;
+    const networkErrors = result.networkError ? 1 : 0;
+    const cooldown = result.cooldown ? 1 : 0;
+    const errorText = result.error ? String(result.error).slice(0, 300) : null;
+
+    this.ctx.storage.sql.exec(
+      `INSERT INTO gemini_key_stats
+        (key_index,total_requests,success,failures,rate_429,server_5xx,network_errors,last_status,last_error,last_used_at,last_duration_ms,cooldown_count,updated_at)
+       VALUES (?,1,?,?,?,?,?,?,?,?,?,?,?)
+       ON CONFLICT(key_index) DO UPDATE SET
+        total_requests=total_requests+1,
+        success=success+excluded.success,
+        failures=failures+excluded.failures,
+        rate_429=rate_429+excluded.rate_429,
+        server_5xx=server_5xx+excluded.server_5xx,
+        network_errors=network_errors+excluded.network_errors,
+        last_status=excluded.last_status,
+        last_error=excluded.last_error,
+        last_used_at=excluded.last_used_at,
+        last_duration_ms=excluded.last_duration_ms,
+        cooldown_count=cooldown_count+excluded.cooldown_count,
+        updated_at=excluded.updated_at`,
+      keyIndex, success, failure, rate429, server5xx, networkErrors,
+      status, errorText, now, result.durationMs || null, cooldown, now
+    );
+  }
+
+  getStats() {
+    const rows = this.ctx.storage.sql.exec(
+      "SELECT * FROM gemini_key_stats ORDER BY key_index ASC"
+    ).toArray();
+    const configured = new Set(getGeminiKeys(this.env).map(k => k.index));
+    const now = Date.now();
+
+    return KEY_NAMES.map((_, index) => {
+      const row = rows.find(r => r.key_index === index) || null;
+      const cooldownUntil = this.keyCooldowns.get(index) || 0;
+      const total = row?.total_requests || 0;
+      return {
+        api: `API_${index + 1}`,
+        configured: configured.has(index),
+        total_requests: total,
+        success: row?.success || 0,
+        failures: row?.failures || 0,
+        rate_429: row?.rate_429 || 0,
+        server_5xx: row?.server_5xx || 0,
+        network_errors: row?.network_errors || 0,
+        success_rate: total ? Number(((row.success / total) * 100).toFixed(2)) : 0,
+        last_status: row?.last_status ?? null,
+        last_error: row?.last_error ?? null,
+        last_used_at: row?.last_used_at ?? null,
+        last_duration_ms: row?.last_duration_ms ?? null,
+        cooldown_count: row?.cooldown_count || 0,
+        cooldown_remaining_ms: Math.max(0, cooldownUntil - now),
+        active: this.activeKeys.has(index)
+      };
+    });
   }
 
   async generate(payload) {
@@ -197,23 +283,63 @@ class GeminiRouter {
 
       for (let attempt = 0; attempt < 3; attempt++) {
         try {
-          const response = await fetch(GEMINI_URL, {
-            method:"POST",
+          const startedAt = Date.now();
+          let response;
+          try {
+            response = await fetch(GEMINI_URL, {
+              method:"POST",
             headers:{
               "Content-Type":"application/json",
               "x-goog-api-key":key.value
             },
-            body:JSON.stringify(payload)
-          });
+              body:JSON.stringify(payload)
+            });
+          } catch (networkErr) {
+            const durationMs = Date.now() - startedAt;
+            this.recordKeyStat(key.index, {
+              success:false,
+              networkError:true,
+              error:networkErr?.message || "Network error",
+              durationMs
+            });
+            console.log(JSON.stringify({
+              event:"gemini_api_failure",
+              key:`API_${key.index + 1}`,
+              status:"network",
+              attempt:attempt + 1,
+              duration_ms:durationMs,
+              reason:"network_error"
+            }));
+            throw networkErr;
+          }
 
           const body = await response.json().catch(() => null);
+          const durationMs = Date.now() - startedAt;
 
-          if (response.ok) return body;
+          console.log(JSON.stringify({
+            event:"gemini_api_result",
+            key:`API_${key.index + 1}`,
+            status:response.status,
+            ok:response.ok,
+            attempt:attempt + 1,
+            duration_ms:durationMs
+          }));
+
+          if (response.ok) {
+            this.recordKeyStat(key.index, {success:true, status:response.status, durationMs});
+            return body;
+          }
 
           const transient = [429,500,502,503,504].includes(response.status);
 
           if (!transient) {
             const msg = body?.error?.message || "Gemini API gagal.";
+            this.recordKeyStat(key.index, {
+              success:false,
+              status:response.status,
+              error:msg,
+              durationMs
+            });
             const err = new Error(msg);
             err.status = response.status;
             throw err;
@@ -226,6 +352,19 @@ class GeminiRouter {
 
           if (response.status === 429 || attempt === 2) {
             this.keyCooldowns.set(key.index, Date.now() + KEY_COOLDOWN_MS);
+            this.recordKeyStat(key.index, {
+              success:false,
+              status:response.status,
+              error:lastError.message,
+              durationMs,
+              cooldown:true
+            });
+            console.log(JSON.stringify({
+              event:"gemini_api_cooldown",
+              key:`API_${key.index + 1}`,
+              status:response.status,
+              cooldown_ms:KEY_COOLDOWN_MS
+            }));
             break;
           }
 
@@ -242,6 +381,13 @@ class GeminiRouter {
 
           lastError = err;
           this.keyCooldowns.set(key.index, Date.now() + KEY_COOLDOWN_MS);
+          this.recordKeyStat(key.index, {
+            success:false,
+            status:err?.status || null,
+            error:err?.message || "Gemini API error",
+            durationMs:Date.now() - startedAt,
+            cooldown:true
+          });
           break;
         }
       }
@@ -270,6 +416,30 @@ export default {
   async fetch(request, env) {
     const origin = request.headers.get("Origin") || "";
     if (request.method === "OPTIONS") return new Response(null,{status:204,headers:corsHeaders(origin)});
+
+    if (request.method === "GET" && new URL(request.url).pathname === "/admin/gemini-stats") {
+      const supplied = request.headers.get("X-Admin-Token") ||
+        (request.headers.get("Authorization") || "").replace(/^Bearer\\s+/i, "");
+      if (!env.ADMIN_STATS_TOKEN || supplied !== env.ADMIN_STATS_TOKEN) {
+        return json({ok:false,message:"Unauthorized."},401,origin);
+      }
+      try {
+        const router = env.GEMINI_ROUTER.getByName("gemini-global");
+        const stats = await router.getStats();
+        return json({
+          ok:true,
+          generated_at:new Date().toISOString(),
+          model:MODEL,
+          cooldown_ms:KEY_COOLDOWN_MS,
+          max_concurrent:MAX_CONCURRENT_GEMINI,
+          stats
+        },200,origin);
+      } catch (e) {
+        console.error("MIMUSA_ADMIN_STATS", e?.message || e);
+        return json({ok:false,message:"Statistik tidak dapat dibaca."},500,origin);
+      }
+    }
+
     if (request.method !== "POST") return json({ok:false,message:"Method tidak diizinkan."},405,origin);
     try {
       const form = await request.formData();
