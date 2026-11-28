@@ -1,5 +1,5 @@
 /* Set URL Worker setelah backend Cloudflare Worker dibuat. */
-const API_URL = window.MIMUSA_API_URL || "https://GANTI-DENGAN-URL-WORKER.workers.dev/";
+const API_URL = window.MIMUSA_API_URL || "https://mimusa-api.jproject777official.workers.dev/";
 
 const form = document.getElementById("generatorForm");
 const busy = document.getElementById("busy");
