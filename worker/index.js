@@ -92,6 +92,7 @@ function getGeminiKeys(env) {
 
 class GeminiRouter extends DurableObject {
   constructor(ctx, env) {
+    super(ctx, env);
     this.ctx = ctx;
     this.env = env;
     this.initStats();
