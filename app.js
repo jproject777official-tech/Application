@@ -1,10 +1,66 @@
 /* Set URL Worker setelah backend Cloudflare Worker dibuat. */
 const API_URL = window.MIMUSA_API_URL || "https://mimusa-api.jproject777official.workers.dev/";
 
+const INSTITUTIONS = {
+  mimusa: {
+    name: "MI Muhammadiyah 01 Ledoktempuro",
+    shortName: "MIMUSA Ledoktempuro",
+    address1: "Jl. Kyai Pandan RT 02 RW 01 Desa Ledoktempuro Kecamatan Randuagung",
+    address2: "Kabupaten Lumajang 67354.",
+    logo: "logo.png"
+  },
+  buwek: {
+    name: "MI MUHAMMADIYAH BUWEK",
+    shortName: "MI Muhammadiyah Buwek",
+    address1: "Jl. Masjid Dusun Stasiun Desa Buwek",
+    address2: "",
+    logo: null
+  }
+};
+
+const institutionScreen = document.getElementById("institutionScreen");
+const appShell = document.getElementById("appShell");
+const selectedInstitutionName = document.getElementById("selectedInstitutionName");
+const footerInstitution = document.getElementById("footerInstitution");
+const changeInstitutionBtn = document.getElementById("changeInstitutionBtn");
 const form = document.getElementById("generatorForm");
 const busy = document.getElementById("busy");
 const errorBox = document.getElementById("errorBox");
 const submitBtn = document.getElementById("submitBtn");
+
+let selectedInstitution = localStorage.getItem("mimusa_selected_institution") || "";
+
+function selectInstitution(key) {
+  if (!INSTITUTIONS[key]) return;
+  selectedInstitution = key;
+  localStorage.setItem("mimusa_selected_institution", key);
+  const institution = INSTITUTIONS[key];
+  selectedInstitutionName.textContent = institution.name;
+  footerInstitution.textContent = institution.name;
+  institutionScreen.style.display = "none";
+  appShell.style.display = "block";
+  window.scrollTo({top: 0, behavior: "smooth"});
+}
+
+function showInstitutionScreen() {
+  appShell.style.display = "none";
+  institutionScreen.style.display = "flex";
+  window.scrollTo({top: 0, behavior: "smooth"});
+}
+
+document.querySelectorAll("[data-institution]").forEach((button) => {
+  button.addEventListener("click", () => selectInstitution(button.dataset.institution));
+});
+
+changeInstitutionBtn.addEventListener("click", () => {
+  localStorage.removeItem("mimusa_selected_institution");
+  selectedInstitution = "";
+  showInstitutionScreen();
+});
+
+if (selectedInstitution && INSTITUTIONS[selectedInstitution]) {
+  selectInstitution(selectedInstitution);
+}
 
 form.addEventListener("submit", async (event) => {
   event.preventDefault();
@@ -13,11 +69,16 @@ form.addEventListener("submit", async (event) => {
   submitBtn.disabled = true;
 
   try {
+    if (!selectedInstitution || !INSTITUTIONS[selectedInstitution]) {
+      throw new Error("Silakan pilih lembaga terlebih dahulu.");
+    }
     if (API_URL.includes("GANTI-DENGAN-URL-WORKER")) {
       throw new Error("URL backend belum dikonfigurasi. Isi API_URL di app.js setelah Worker dibuat.");
     }
 
     const formData = new FormData(form);
+    formData.append("lembaga", selectedInstitution);
+
     const response = await fetch(API_URL, { method: "POST", body: formData });
     const payload = await response.json().catch(() => null);
 
@@ -28,7 +89,7 @@ form.addEventListener("submit", async (event) => {
     const printWindow = window.open("", "_blank");
     if (!printWindow) throw new Error("Popup diblokir browser. Izinkan popup untuk aplikasi ini.");
     printWindow.document.open();
-    printWindow.document.write(renderPrintPage(payload));
+    printWindow.document.write(renderPrintPage(payload, INSTITUTIONS[selectedInstitution]));
     printWindow.document.close();
   } catch (error) {
     errorBox.textContent = error?.message || "Terjadi kesalahan.";
@@ -45,7 +106,7 @@ function esc(value) {
   }[c]));
 }
 
-function renderPrintPage(payload) {
+function renderPrintPage(payload, institution) {
   const d = payload.data;
   const images = d.images || {};
   const pg = d.soal_pg || [];
@@ -70,6 +131,12 @@ function renderPrintPage(payload) {
 
   const pgKeys = pg.map(item => `${esc(item.no)}. ${esc(String(item.kunci || "").toUpperCase())} |`).join(" ");
   const answerHtml = uraian.map(item => `<li>${esc(item.kunci)}</li>`).join("");
+  const logoHtml = institution.logo
+    ? `<img src="${institution.logo}" alt="Logo" width="120" onerror="this.style.display='none'">`
+    : `<div style="width:120px;height:100px;display:flex;align-items:center;justify-content:center;font-size:48px;">🏫</div>`;
+  const addressHtml = institution.address2
+    ? `${esc(institution.address1)}<br><small>${esc(institution.address2)}</small>`
+    : `${esc(institution.address1)}`;
 
   return `<!DOCTYPE html><html lang="id"><head><meta charset="UTF-8"><title>Cetak Soal ${mapel}</title>
 <style>
@@ -88,8 +155,8 @@ body{font-family:'Times New Roman',serif;max-width:215mm;margin:0 auto;padding:2
 </style></head><body>
 <div class="no-print" style="margin-bottom:20px;display:flex;gap:10px;"><button onclick="window.print()" style="padding:10px;cursor:pointer;font-size:14px;">🖨️ Cetak / Simpan PDF</button></div>
 <div id="source-html">
-<table class="kop-table"><tr><td width="120" align="center"><img src="logo.png" alt="Logo" width="120" onerror="this.style.display='none'"></td>
-<td align="center" style="padding-left:4px;"><h4>MAJELIS PENDIDIKAN DASAR MENENGAH DAN PNF</h4><h4>MUHAMMADIYAH KECAMATAN RANDUAGUNG</h4><h4>MADRASAH IBTIDAIYAH MUHAMMADIYAH 01 LEDOKTEMPURO</h4><small>Jl. Kyai Pandan RT 02 RW 01 Desa Ledoktempuro Kecamatan Randuagung</small><br><small>Kabupaten Lumajang 67354.</small></td></tr></table>
+<table class="kop-table"><tr><td width="120" align="center">${logoHtml}</td>
+<td align="center" style="padding-left:4px;"><h4>MAJELIS PENDIDIKAN DASAR MENENGAH DAN PNF</h4><h4>MUHAMMADIYAH KECAMATAN RANDUAGUNG</h4><h4>${esc(institution.name)}</h4><small>${addressHtml}</small></td></tr></table>
 <div class="judul-ujian">${title}</div>
 <table class="identitas-ujian"><tr><td width="150">MATA PELAJARAN</td><td width="10">:</td><td width="250">${mapel.toUpperCase()}</td><td width="100">NAMA</td><td width="10">:</td><td>.........................</td></tr>
 <tr><td>KELAS</td><td>:</td><td>${kelas}</td><td>NILAI</td><td>:</td><td>.........................</td></tr>
