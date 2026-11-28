@@ -28,12 +28,25 @@ const busy = document.getElementById("busy");
 const errorBox = document.getElementById("errorBox");
 const submitBtn = document.getElementById("submitBtn");
 
-let selectedInstitution = localStorage.getItem("mimusa_selected_institution") || "";
+let selectedInstitution = "";
+try {
+  selectedInstitution = localStorage.getItem("mimusa_selected_institution") || "";
+} catch (_) {
+  selectedInstitution = "";
+}
+
+function saveInstitution(key) {
+  try { localStorage.setItem("mimusa_selected_institution", key); } catch (_) {}
+}
+
+function clearInstitution() {
+  try { localStorage.removeItem("mimusa_selected_institution"); } catch (_) {}
+}
 
 function selectInstitution(key) {
   if (!INSTITUTIONS[key]) return;
   selectedInstitution = key;
-  localStorage.setItem("mimusa_selected_institution", key);
+  saveInstitution(key);
   const institution = INSTITUTIONS[key];
   selectedInstitutionName.textContent = institution.name;
   footerInstitution.textContent = institution.name;
@@ -49,11 +62,14 @@ function showInstitutionScreen() {
 }
 
 document.querySelectorAll("[data-institution]").forEach((button) => {
-  button.addEventListener("click", () => selectInstitution(button.dataset.institution));
+  button.addEventListener("click", function(event) {
+    event.preventDefault();
+    selectInstitution(this.getAttribute("data-institution"));
+  });
 });
 
 changeInstitutionBtn.addEventListener("click", () => {
-  localStorage.removeItem("mimusa_selected_institution");
+  clearInstitution();
   selectedInstitution = "";
   showInstitutionScreen();
 });
