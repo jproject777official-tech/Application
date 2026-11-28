@@ -13,8 +13,8 @@ function corsHeaders(origin) {
   const allowed = origin === ALLOWED_ORIGIN ? origin : ALLOWED_ORIGIN;
   return {
     "Access-Control-Allow-Origin": allowed,
-    "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-    "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Admin-Token",
+    "Access-Control-Allow-Methods": "POST, OPTIONS",
+    "Access-Control-Allow-Headers": "Content-Type",
     "Vary": "Origin"
   };
 }
@@ -416,29 +416,6 @@ export default {
   async fetch(request, env) {
     const origin = request.headers.get("Origin") || "";
     if (request.method === "OPTIONS") return new Response(null,{status:204,headers:corsHeaders(origin)});
-
-    if (request.method === "GET" && new URL(request.url).pathname === "/admin/gemini-stats") {
-      const supplied = request.headers.get("X-Admin-Token") ||
-        (request.headers.get("Authorization") || "").replace(/^Bearer\\s+/i, "");
-      if (!env.ADMIN_STATS_TOKEN || supplied !== env.ADMIN_STATS_TOKEN) {
-        return json({ok:false,message:"Unauthorized."},401,origin);
-      }
-      try {
-        const router = env.GEMINI_ROUTER.getByName("gemini-global");
-        const stats = await router.getStats();
-        return json({
-          ok:true,
-          generated_at:new Date().toISOString(),
-          model:MODEL,
-          cooldown_ms:KEY_COOLDOWN_MS,
-          max_concurrent:MAX_CONCURRENT_GEMINI,
-          stats
-        },200,origin);
-      } catch (e) {
-        console.error("MIMUSA_ADMIN_STATS", e?.message || e);
-        return json({ok:false,message:"Statistik tidak dapat dibaca."},500,origin);
-      }
-    }
 
     if (request.method !== "POST") return json({ok:false,message:"Method tidak diizinkan."},405,origin);
     try {
