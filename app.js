@@ -14,7 +14,7 @@ const INSTITUTIONS = {
     shortName: "MADRASAH IBTIDAIYAH MUHAMMADIYAH BUWEK",
     address1: "Jl. Masjid Dusun Stasiun Desa Buwek Kecamatan Randuagung",
     address2: "Kabupaten Lumajang 67354.",
-    logo: null
+    logo: "Logo%20mim%20buwek.png"
   }
 };
 
@@ -148,7 +148,7 @@ function renderPrintPage(payload, institution) {
   const pgKeys = pg.map(item => `${esc(item.no)}. ${esc(String(item.kunci || "").toUpperCase())} |`).join(" ");
   const answerHtml = uraian.map(item => `<li>${esc(item.kunci)}</li>`).join("");
   const logoHtml = institution.logo
-    ? `<img src="${institution.logo}" alt="Logo" width="120" onerror="this.style.display='none'">`
+    ? `<img src="${institution.logo}" alt="Logo MI Muhammadiyah" width="120" onerror="this.style.display='none'">`
     : `<div style="width:120px;height:100px;display:flex;align-items:center;justify-content:center;font-size:48px;">🏫</div>`;
   const addressHtml = institution.address2
     ? `${esc(institution.address1)}<br><small>${esc(institution.address2)}</small>`
