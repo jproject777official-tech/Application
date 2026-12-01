@@ -501,6 +501,58 @@ class GeminiRouter extends DurableObject {
 }
 
 
+function extractJsonObject(raw) {
+  const text = String(raw || "").trim()
+    .replace(/^\s*```(?:json)?\s*/i, "")
+    .replace(/\s*```\s*$/i, "")
+    .trim();
+
+  const start = text.indexOf("{");
+  if (start < 0) throw new Error("Gemini tidak mengembalikan objek JSON.");
+
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+
+  for (let i = start; i < text.length; i++) {
+    const ch = text[i];
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (ch === "\\") escaped = true;
+      else if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === '"') { inString = true; continue; }
+    if (ch === "{") depth++;
+    else if (ch === "}") {
+      depth--;
+      if (depth === 0) return text.slice(start, i + 1);
+    }
+  }
+  throw new Error("Respons JSON dari Gemini tidak lengkap.");
+}
+
+function parseGeminiJson(raw) {
+  const cleaned = String(raw || "").trim();
+  const candidates = [cleaned];
+  try {
+    const extracted = extractJsonObject(cleaned);
+    if (extracted && extracted !== cleaned) candidates.push(extracted);
+  } catch (_) {}
+
+  let lastError = null;
+  for (const candidate of candidates) {
+    try { return JSON.parse(candidate); }
+    catch (e) { lastError = e; }
+  }
+
+  const err = new Error("Format respons AI tidak valid. Sistem akan mencoba membuat ulang soal.");
+  err.code = "INVALID_GEMINI_JSON";
+  err.cause = lastError;
+  throw err;
+}
+
+
 export {GeminiRouter};
 
 export default {
@@ -521,7 +573,7 @@ Urutan bagian wajib: Pilihan Ganda, Menjodohkan, Isian Singkat, Uraian; hanya ba
 Output HARUS JSON valid tanpa markdown dengan struktur:
 {"soal_pg":[{"no":1,"pertanyaan":"...","referensi_gambar":null,"pilihan":{"a":"...","b":"...","c":"...","d":"..."},"kunci":"a"}],"soal_menjodohkan":[{"no":1,"instruksi":"Jodohkan pernyataan dengan jawaban yang tepat.","referensi_gambar":null,"kolom_a":[{"no":1,"teks":"..."}],"kolom_b":[{"kode":"A","teks":"..."}],"kunci":[{"no":1,"kode":"A"}]}],"soal_isian":[{"no":1,"pertanyaan":"...","referensi_gambar":null,"kunci":"..."}],"soal_uraian":[{"no":1,"pertanyaan":"...","referensi_gambar":null,"kunci":"..."}]}
 Untuk tipe yang tidak aktif, array HARUS kosong. Nomor tiap bagian dimulai dari 1.
-FORMAT MENJODOHKAN: tipe menjodohkan harus dibuat sebagai SATU paket/tabel untuk seluruh jumlah yang diminta. Jika diminta 5 soal menjodohkan, array soal_menjodohkan WAJIB berisi tepat 1 elemen paket yang memiliki tepat 5 pernyataan pada kolom_a dan tepat 5 pilihan pada kolom_b, TANPA pilihan pengecoh tambahan, serta kunci berisi tepat satu pasangan untuk setiap pernyataan. Jumlah kolom_a, kolom_b, dan kunci HARUS sama persis dengan jumlah yang diminta. JANGAN membuat 5 tabel/paket terpisah. Jumlah soal menjodohkan dihitung dari jumlah pernyataan pada kolom_a, bukan jumlah elemen array soal_menjodohkan. Bahasa harus sesuai anak kelas ${input.kelas} SD/MI, mendidik, jelas, tidak ambigu, dan sesuai materi.`;
+FORMAT MENJODOHKAN: tipe menjodohkan harus dibuat sebagai SATU paket/tabel untuk seluruh jumlah yang diminta. Jika diminta 5 soal menjodohkan, array soal_menjodohkan WAJIB berisi tepat 1 elemen paket yang memiliki tepat 5 pernyataan pada kolom_a dan tepat 5 pilihan pada kolom_b, TANPA pilihan pengecoh tambahan, serta kunci berisi tepat satu pasangan untuk setiap pernyataan. Jumlah kolom_a, kolom_b, dan kunci HARUS sama persis dengan jumlah yang diminta. JANGAN membuat 5 tabel/paket terpisah. Jumlah soal menjodohkan dihitung dari jumlah pernyataan pada kolom_a, bukan jumlah elemen array soal_menjodohkan. Bahasa harus sesuai anak kelas ${input.kelas} SD/MI, mendidik, jelas, tidak ambigu, dan sesuai materi.\nPastikan JSON benar-benar valid: semua teks berada dalam string JSON yang diapit tanda kutip ganda, tanda kutip ganda yang merupakan bagian dari teks harus di-escape, newline di dalam teks harus di-escape, dan jangan pernah menambahkan markdown atau komentar di luar objek JSON.`;
       if(pdf.part) prompt+=`
 
 PDF TERLAMPIR ADALAH SATU-SATUNYA SUMBER FAKTA. Jangan gunakan pengetahuan umum atau informasi dari luar PDF. Setiap pertanyaan, pilihan jawaban benar, dan kunci WAJIB dapat ditemukan atau ditarik langsung dari isi PDF. Jika informasi tidak didukung PDF, jangan jadikan soal. Periksa setiap butir terhadap PDF sebelum mengembalikan JSON.`;
@@ -529,11 +581,43 @@ PDF TERLAMPIR ADALAH SATU-SATUNYA SUMBER FAKTA. Jangan gunakan pengetahuan umum 
       if(imageParts.length) prompt+=`\nSaya melampirkan tepat ${imageParts.length} gambar. Setiap gambar WAJIB digunakan tepat satu kali sebagai referensi satu butir soal. Isi referensi_gambar dengan nomor 1..${imageParts.length}; soal lain harus null; pertanyaan harus spesifik terhadap isi gambar.`;
       else prompt+="\nTidak ada gambar referensi. Semua referensi_gambar harus null.";
       const parts=[{text:prompt}];if(pdf.part) parts.push(pdf.part);parts.push(...imageParts);
-      const routed=await env.GEMINI_ROUTER.getByName("gemini-global").generate({contents:[{parts}]});
-      if(!routed?.ok){const err=new Error(routed?.message||"Semua Gemini API key sedang tidak tersedia.");err.status=routed?.status||429;throw err;}
-      const raw=routed.body?.candidates?.[0]?.content?.parts?.[0]?.text;if(!raw) throw new Error("Gemini tidak mengembalikan hasil soal.");
-      const parsed=JSON.parse(raw.replace(/^\s*\`\`\`json\s*/i,"").replace(/\s*\`\`\`\s*$/,""));
-      const result=validateResult(parsed,input,imageParts.length);
+      let lastGenerationError = null;
+      let result = null;
+
+      for(let generationAttempt=1; generationAttempt<=2; generationAttempt++){
+        const attemptParts = [...parts];
+
+        if(generationAttempt===2){
+          attemptParts[0] = {
+            text: prompt + "\n\nPERBAIKAN WAJIB:\nRespons sebelumnya tidak dapat diproses. Buat ulang SELURUH respons.\n- Keluarkan JSON murni saja, tanpa markdown atau backticks.\n- Escape semua tanda kutip ganda yang merupakan bagian dari teks sebagai \\\".\n- Jangan gunakan newline mentah di dalam nilai string JSON.\n- Pastikan semua kurung { } dan [ ] berpasangan.\n- Jangan menambahkan komentar atau teks sebelum/sesudah objek JSON.\n- Pastikan jumlah dan struktur setiap tipe soal persis sesuai instruksi awal."
+          };
+        }
+
+        try{
+          const routed=await env.GEMINI_ROUTER.getByName("gemini-global").generate({contents:[{parts:attemptParts}]});
+          if(!routed || !routed.ok){
+            const err=new Error((routed && routed.message)||"Semua Gemini API key sedang tidak tersedia.");
+            err.status=(routed && routed.status)||429;
+            throw err;
+          }
+
+          const raw=routed.body && routed.body.candidates && routed.body.candidates[0] &&
+            routed.body.candidates[0].content && routed.body.candidates[0].content.parts &&
+            routed.body.candidates[0].content.parts[0] && routed.body.candidates[0].content.parts[0].text;
+          if(!raw) throw new Error("Gemini tidak mengembalikan hasil soal.");
+
+          const parsed=parseGeminiJson(raw);
+          result=validateResult(parsed,input,imageParts.length);
+          break;
+        }catch(e){
+          lastGenerationError=e;
+          console.error("GEMINI_GENERATION_ATTEMPT",generationAttempt,e && e.message || e);
+          if(e && (e.status===429 || e.status===503 || e.status===504)) throw e;
+        }
+      }
+
+      if(!result) throw lastGenerationError || new Error("Format respons AI tidak valid.");
+
       return json({ok:true,data:{...result,images,mapel:input.mapel,kelas:input.kelas,judulLengkap:`SOAL ${namaUjian[input.jenis]} ${input.semester.toUpperCase()}`}},200,origin);
     }catch(e){
       console.error("MIMUSA",e?.message||e);
