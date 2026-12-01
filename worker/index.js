@@ -1,7 +1,28 @@
 import { DurableObject } from "cloudflare:workers";
 
-const MODEL = "gemini-2.5-flash";
-const GEMINI_URL = `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent`;
+// Gemini 2.5 Flash is no longer available to new users. Use current models
+// and keep a fallback because Gemini capacity can vary by model/time.
+const MODEL_CANDIDATES = [
+  { name: "gemini-3.8-flash", thinkingLevel: "LOW" },
+  { name: "gemini-3.5-flash-lite", thinkingLevel: null }
+];
+
+function geminiUrl(model) {
+  return `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
+}
+
+function generationConfigFor(model) {
+  const config = {
+    responseMimeType: "application/json",
+    maxOutputTokens: 32768
+  };
+  // Gemini 3.8 Flash uses reasoning by default. Low keeps this document
+  // generation workload responsive while still allowing the model to reason.
+  if (model === "gemini-3.8-flash") {
+    config.thinkingConfig = { thinkingLevel: "LOW" };
+  }
+  return config;
+}
 const MAX_IMAGES = 10;
 const MAX_IMAGE_BYTES = 2 * 1024 * 1024;
 const MAX_TOTAL_BYTES = 10 * 1024 * 1024;
@@ -262,123 +283,187 @@ class GeminiRouter extends DurableObject {
   async callGemini(payload, initialKeyIndex, reservedKeys) {
     const keys = getGeminiKeys(this.env);
     let keyIndex = initialKeyIndex;
-    const tried = new Set();
+    const triedKeys = new Set();
     let lastError = null;
 
-    while (tried.size < keys.length) {
-      const key = keys.find(k => k.index === keyIndex && !tried.has(k.index));
+    while (triedKeys.size < keys.length) {
+      const key = keys.find(k => k.index === keyIndex && !triedKeys.has(k.index));
       if (!key) break;
+      triedKeys.add(key.index);
 
-      tried.add(key.index);
+      let keyNeedsCooldown = false;
 
-      for (let attempt = 0; attempt < 3; attempt++) {
-        const startedAt = Date.now();
-        try {
-          let response;
+      // Try the preferred current model first, then the lightweight fallback
+      // on the same API key. This avoids wasting all keys when a model itself
+      // is temporarily unavailable or overloaded.
+      for (const modelConfig of MODEL_CANDIDATES) {
+        const model = modelConfig.name;
+        let modelFailedTransiently = false;
+
+        for (let attempt = 0; attempt < 2; attempt++) {
+          const startedAt = Date.now();
+
           try {
-            response = await fetch(GEMINI_URL, {
-              method:"POST",
-            headers:{
-              "Content-Type":"application/json",
-              "x-goog-api-key":key.value
-            },
-              body:JSON.stringify(payload)
+            const response = await fetch(geminiUrl(model), {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+                "x-goog-api-key": key.value
+              },
+              body: JSON.stringify({
+                ...payload,
+                generationConfig: generationConfigFor(model)
+              })
             });
-          } catch (networkErr) {
+
+            const body = await response.json().catch(() => null);
             const durationMs = Date.now() - startedAt;
+            const message = body?.error?.message || `Gemini API HTTP ${response.status}.`;
+
             console.log(JSON.stringify({
-              event:"gemini_api_failure",
-              key:`API_${key.index + 1}`,
-              status:"network",
-              attempt:attempt + 1,
-              duration_ms:durationMs,
-              reason:"network_error"
+              event: "gemini_api_result",
+              key: `API_${key.index + 1}`,
+              model,
+              status: response.status,
+              ok: response.ok,
+              attempt: attempt + 1,
+              duration_ms: durationMs
             }));
-            throw networkErr;
-          }
 
-          const body = await response.json().catch(() => null);
-          const durationMs = Date.now() - startedAt;
+            if (response.ok) {
+              this.recordKeyStat(key.index, {
+                success: true,
+                status: response.status,
+                durationMs
+              });
+              return body;
+            }
 
-          console.log(JSON.stringify({
-            event:"gemini_api_result",
-            key:`API_${key.index + 1}`,
-            status:response.status,
-            ok:response.ok,
-            attempt:attempt + 1,
-            duration_ms:durationMs
-          }));
+            lastError = new Error(message);
+            lastError.status = response.status;
 
-          if (response.ok) {
-            this.recordKeyStat(key.index, {success:true, status:response.status, durationMs});
-            return body;
-          }
+            // A 404 for a model means the model is unavailable to this project.
+            // Move immediately to the next supported model.
+            const modelUnavailable =
+              response.status === 404 ||
+              (response.status === 400 && /model|not.?found|not available/i.test(message));
 
-          const transient = [429,500,502,503,504].includes(response.status);
+            if (modelUnavailable) {
+              this.recordKeyStat(key.index, {
+                success: false,
+                status: response.status,
+                error: message,
+                durationMs
+              });
+              break;
+            }
 
-          if (!transient) {
-            const msg = body?.error?.message || "Gemini API gagal.";
+            // Authentication/access failures are key-specific. Move to the
+            // next key instead of repeatedly hitting the same bad credential.
+            if (response.status === 401 || response.status === 403) {
+              this.recordKeyStat(key.index, {
+                success: false,
+                status: response.status,
+                error: message,
+                durationMs
+              });
+              keyNeedsCooldown = true;
+              break;
+            }
+
+            // 429 is quota/rate limiting. Cool this key and move on.
+            if (response.status === 429) {
+              this.recordKeyStat(key.index, {
+                success: false,
+                status: response.status,
+                error: message,
+                durationMs,
+                cooldown: true
+              });
+              this.keyCooldowns.set(key.index, Date.now() + KEY_COOLDOWN_MS);
+              keyNeedsCooldown = true;
+              break;
+            }
+
+            // 5xx can be temporary provider capacity problems. Retry once,
+            // then let the next model/key take over.
+            if ([500, 502, 503, 504].includes(response.status)) {
+              modelFailedTransiently = true;
+              this.recordKeyStat(key.index, {
+                success: false,
+                status: response.status,
+                error: message,
+                durationMs,
+                cooldown: attempt === 1
+              });
+
+              if (attempt === 0) {
+                const retryAfter = Number(response.headers.get("Retry-After"));
+                const delay = Number.isFinite(retryAfter) && retryAfter > 0
+                  ? retryAfter * 1000
+                  : 1000;
+                await sleep(delay);
+                continue;
+              }
+              break;
+            }
+
+            // Other 4xx errors normally indicate a request/payload problem.
+            // Do not hide the actual error by rotating keys.
             this.recordKeyStat(key.index, {
-              success:false,
-              status:response.status,
-              error:msg,
+              success: false,
+              status: response.status,
+              error: message,
               durationMs
             });
-            const err = new Error(msg);
+            const err = new Error(message);
             err.status = response.status;
             throw err;
-          }
+          } catch (err) {
+            if (err?.status) {
+              if (![400,401,403,404,429,500,502,503,504].includes(err.status)) {
+                throw err;
+              }
+              if ([400,401,403].includes(err.status) && ![401,403].includes(err.status)) {
+                throw err;
+              }
+              lastError = err;
+              if (err.status === 401 || err.status === 403 || err.status === 429) {
+                keyNeedsCooldown = true;
+              }
+              break;
+            }
 
-          lastError = new Error(
-            body?.error?.message || `Gemini API HTTP ${response.status}.`
-          );
-          lastError.status = response.status;
-
-          if (response.status === 429 || attempt === 2) {
-            this.keyCooldowns.set(key.index, Date.now() + KEY_COOLDOWN_MS);
+            // Network failure: retry once, then move to another model/key.
+            lastError = err;
             this.recordKeyStat(key.index, {
-              success:false,
-              status:response.status,
-              error:lastError.message,
-              durationMs,
-              cooldown:true
+              success: false,
+              status: null,
+              networkError: true,
+              error: err?.message || "Gemini network error",
+              durationMs: Date.now() - startedAt,
+              cooldown: attempt === 1
             });
-            console.log(JSON.stringify({
-              event:"gemini_api_cooldown",
-              key:`API_${key.index + 1}`,
-              status:response.status,
-              cooldown_ms:KEY_COOLDOWN_MS
-            }));
+
+            if (attempt === 0) {
+              await sleep(1000);
+              continue;
+            }
+
+            modelFailedTransiently = true;
             break;
           }
-
-          const retryAfter = Number(response.headers.get("Retry-After"));
-          const delay = Number.isFinite(retryAfter) && retryAfter > 0
-            ? retryAfter * 1000
-            : 1200 * Math.pow(2, attempt);
-
-          await sleep(delay);
-        } catch (err) {
-          if (err?.status && ![429,500,502,503,504].includes(err.status)) {
-            throw err;
-          }
-
-          lastError = err;
-          this.keyCooldowns.set(key.index, Date.now() + KEY_COOLDOWN_MS);
-          this.recordKeyStat(key.index, {
-            success:false,
-            status:err?.status || null,
-            networkError:!err?.status,
-            error:err?.message || "Gemini API error",
-            durationMs:Date.now() - startedAt,
-            cooldown:true
-          });
-          break;
         }
+
+        if (keyNeedsCooldown) break;
+        if (modelFailedTransiently) continue;
+      }
+
+      if (keyNeedsCooldown) {
+        this.keyCooldowns.set(key.index, Date.now() + KEY_COOLDOWN_MS);
       }
 
       const next = this.pickReadyKey(reservedKeys);
-
       if (next === null) {
         await sleep(250);
         continue;
@@ -388,8 +473,8 @@ class GeminiRouter extends DurableObject {
       keyIndex = next;
     }
 
-    const err = lastError || new Error("Semua Gemini API key sedang tidak tersedia.");
-    err.status = err.status || 429;
+    const err = lastError || new Error("Semua Gemini API key dan model cadangan sedang tidak tersedia.");
+    err.status = err.status || 503;
     throw err;
   }
 }
@@ -423,7 +508,7 @@ PDF TERLAMPIR ADALAH SATU-SATUNYA SUMBER FAKTA. Jangan gunakan pengetahuan umum 
       if(imageParts.length) prompt+=`\nSaya melampirkan tepat ${imageParts.length} gambar. Setiap gambar WAJIB digunakan tepat satu kali sebagai referensi satu butir soal. Isi referensi_gambar dengan nomor 1..${imageParts.length}; soal lain harus null; pertanyaan harus spesifik terhadap isi gambar.`;
       else prompt+="\nTidak ada gambar referensi. Semua referensi_gambar harus null.";
       const parts=[{text:prompt}];if(pdf.part) parts.push(pdf.part);parts.push(...imageParts);
-      const routed=await env.GEMINI_ROUTER.getByName("gemini-global").generate({contents:[{parts}],generationConfig:{responseMimeType:"application/json",temperature:0.7}});
+      const routed=await env.GEMINI_ROUTER.getByName("gemini-global").generate({contents:[{parts}]});
       if(!routed?.ok){const err=new Error(routed?.message||"Semua Gemini API key sedang tidak tersedia.");err.status=routed?.status||429;throw err;}
       const raw=routed.body?.candidates?.[0]?.content?.parts?.[0]?.text;if(!raw) throw new Error("Gemini tidak mengembalikan hasil soal.");
       const parsed=JSON.parse(raw.replace(/^\s*\`\`\`json\s*/i,"").replace(/\s*\`\`\`\s*$/,""));
