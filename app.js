@@ -139,27 +139,23 @@ function renderPrintPage(payload, institution) {
   const renderItems=(type,items)=>{
     if(type==="pg") return items.map(x=>`<li style="margin-bottom:15px;">${imageHtml(x,"Gambar Referensi Soal Pilihan Ganda")}<div style="margin-bottom:5px;">${esc(x.pertanyaan)}</div><ol type="a" style="margin-top:5px;"><li>${esc(x.pilihan?.a??"-")}</li><li>${esc(x.pilihan?.b??"-")}</li><li>${esc(x.pilihan?.c??"-")}</li><li>${esc(x.pilihan?.d??"-")}</li></ol></li>`).join("");
     if(type==="menjodohkan"){const x=items[0]||{};return `<li style="margin-bottom:15px;list-style:none;margin-left:-20px;">${imageHtml(x,"Gambar Referensi Soal Menjodohkan")}<div style="margin-bottom:8px;">${esc(x.instruksi||"Jodohkan setiap pernyataan pada Kolom A dengan jawaban yang tepat pada Kolom B.")}</div><table class="matching-table"><thead><tr><th>Kolom A</th><th>Kolom B</th></tr></thead><tbody><tr><td class="matching-col-a"><div class="matching-list">${(x.kolom_a||[]).map(a=>`<div class="matching-item"><b>${esc(a.no)}.</b> ${esc(a.teks)}</div>`).join("")}</div></td><td class="matching-col-b"><div class="matching-list">${(x.kolom_b||[]).map(b=>`<div class="matching-item"><b>${esc(b.kode)}.</b> ${esc(b.teks)}</div>`).join("")}</div></td></tr></tbody></table></li>`;}
-    if(type==="isian") return items.map(x=>{let q=String(x.pertanyaan??"");const blank=/([_.-]{3,}|…{2,})/g;const hadBlank=blank.test(q);q=q.replace(blank,"............................");const safe=esc(q);return `<li style="margin-bottom:15px;">${imageHtml(x,"Gambar Referensi Soal Isian Singkat")}<div style="margin-bottom:5px;">${safe}${hadBlank?"":" ............................"}</div></li>`;}).join("");
+    if(type==="isian") return items.map(x=>{let q=String(x.pertanyaan??"");q=q.replace(/<[^>]*>/g,"");const blank=/([_.-]{3,}|…{2,})/g;const hadBlank=blank.test(q);q=q.replace(blank,"............................");const safe=esc(q);return `<li style="margin-bottom:15px;">${imageHtml(x,"Gambar Referensi Soal Isian Singkat")}<div style="margin-bottom:5px;">${safe}${hadBlank?"":" ............................"}</div></li>`;}).join("");
     return items.map(x=>`<li style="margin-bottom:15px;">${imageHtml(x,"Gambar Referensi Soal")}<div style="margin-bottom:5px;">${esc(x.pertanyaan)}</div></li>`).join("");
   };
   const printStyles=`<style>
-    .matching-table{width:100%;max-width:100%;border-collapse:separate;border-spacing:0;table-layout:fixed;margin:8px 0 12px;border:1px solid #333;box-sizing:border-box;}
-    .matching-table th,.matching-table td{box-sizing:border-box;}
-    .matching-table th{padding:6px;text-align:center;width:55%;border-bottom:1px solid #333;}
-    .matching-table th+th{width:45%;border-left:1px solid #333;}
+    .matching-table{width:100%;max-width:100%;table-layout:fixed;margin:8px 0 12px;border-collapse:collapse;border:1px solid #000;box-sizing:border-box;}
+    .matching-table th,.matching-table td{box-sizing:border-box;border:1px solid #000 !important;}
+    .matching-table th{padding:6px;text-align:center;}
+    .matching-table th:first-child{width:55%;}
+    .matching-table th:last-child{width:45%;}
     .matching-table td{padding:0;vertical-align:top;}
-    .matching-table .matching-col-a{width:55%;border-right:1px solid #333;}
-    .matching-table .matching-col-b{width:45%;border-right:0;}
     .matching-list{display:block;width:100%;box-sizing:border-box;}
-    .matching-item{display:block;width:100%;padding:7px;line-height:1.35;border-bottom:1px solid #333;word-break:break-word;box-sizing:border-box;}
+    .matching-item{display:block;width:100%;padding:7px;line-height:1.35;border-bottom:1px solid #000;word-break:break-word;box-sizing:border-box;}
     .matching-item:last-child{border-bottom:0;}
     .isian-dots{white-space:nowrap;letter-spacing:1px;}
     @media print{
-      .matching-table{width:100% !important;max-width:100% !important;border:1px solid #000 !important;border-collapse:separate !important;border-spacing:0 !important;}
-      .matching-table th{border-bottom:1px solid #000 !important;}
-      .matching-table th+th{border-left:1px solid #000 !important;}
-      .matching-table .matching-col-a{border-right:1px solid #000 !important;}
-      .matching-table .matching-col-b{border-right:0 !important;}
+      .matching-table{width:100% !important;max-width:100% !important;border-collapse:collapse !important;border-spacing:0 !important;border:1px solid #000 !important;}
+      .matching-table th,.matching-table td{border:1px solid #000 !important;}
       .matching-item{border-bottom:1px solid #000 !important;}
       .matching-item:last-child{border-bottom:0 !important;}
     }
