@@ -5,6 +5,7 @@ const GEMINI_URL = `https://generativelanguage.googleapis.com/v1beta/models/${MO
 const MAX_IMAGES = 10;
 const MAX_IMAGE_BYTES = 2 * 1024 * 1024;
 const MAX_TOTAL_BYTES = 10 * 1024 * 1024;
+const MAX_PDF_BYTES = 8 * 1024 * 1024;
 const ALLOWED_MIME = new Set(["image/jpeg","image/png","image/webp","image/gif"]);
 const ALLOWED_ORIGINS = new Set(["https://jproject777official-tech.github.io", "https://soal.jproject.my.id"]);
 const KEY_NAMES = Array.from({length: 10}, (_, i) => `GEMINI_API_KEY_${i + 1}`);
@@ -30,56 +31,42 @@ function cleanText(v, max) {
   return String(v ?? "").trim().slice(0, max);
 }
 function validateInput(form) {
-  const jenis = String(form.get("jenis_ujian") || "");
-  const semester = String(form.get("semester") || "");
-  const mapel = cleanText(form.get("mapel"), 150);
-  const kelas = cleanText(form.get("kelas"), 50);
-  const topik = cleanText(form.get("topik"), 2000);
-  const pg = Number(form.get("jumlah_pg") || 10);
-  const uraian = Number(form.get("jumlah_isian") || 5);
-  if (!["STS","SAS","UH"].includes(jenis)) throw new Error("Jenis ujian tidak valid.");
-  if (!["Ganjil","Genap"].includes(semester)) throw new Error("Semester tidak valid.");
-  if (!mapel || !topik) throw new Error("Mata pelajaran dan topik wajib diisi.");
-  if (!Number.isInteger(pg) || pg < 1 || pg > 50) throw new Error("Jumlah PG harus 1–50.");
-  if (!Number.isInteger(uraian) || uraian < 1 || uraian > 20) throw new Error("Jumlah uraian harus 1–20.");
-  return {jenis, semester, mapel, kelas, topik, pg, uraian};
+  const jenis=String(form.get("jenis_ujian")||""), semester=String(form.get("semester")||""), mapel=cleanText(form.get("mapel"),150), kelas=cleanText(form.get("kelas"),50), topik=cleanText(form.get("topik"),2000);
+  const active={pg:form.get("aktif_pg")==="on",menjodohkan:form.get("aktif_menjodohkan")==="on",isian:form.get("aktif_isian")==="on",uraian:form.get("aktif_uraian")==="on"};
+  const counts={pg:Number(form.get("jumlah_pg")||0),menjodohkan:Number(form.get("jumlah_menjodohkan")||0),isian:Number(form.get("jumlah_isian")||0),uraian:Number(form.get("jumlah_uraian")||0)};
+  const limits={pg:[1,50],menjodohkan:[1,20],isian:[1,20],uraian:[1,20]};
+  if(!["STS","SAS","UH"].includes(jenis)) throw new Error("Jenis ujian tidak valid.");
+  if(!["Ganjil","Genap"].includes(semester)) throw new Error("Semester tidak valid.");
+  if(!mapel||!topik) throw new Error("Mata pelajaran dan topik wajib diisi.");
+  if(!Object.values(active).some(Boolean)) throw new Error("Aktifkan minimal satu jenis soal.");
+  for(const type of Object.keys(active)) if(active[type]) { const [min,max]=limits[type]; if(!Number.isInteger(counts[type])||counts[type]<min||counts[type]>max) throw new Error(`Jumlah soal ${type} harus ${min}–${max}.`); }
+  return {jenis,semester,mapel,kelas,topik,active,counts};
 }
 async function readImages(form) {
-  const files = form.getAll("gambar_referensi[]").filter(x => x instanceof File && x.size > 0);
-  if (files.length > MAX_IMAGES) throw new Error("Maksimal 10 gambar.");
-  let total = 0; const images = {}; const parts = [];
-  for (let i=0;i<files.length;i++) {
-    const f = files[i];
-    if (!ALLOWED_MIME.has(f.type)) throw new Error("Format gambar tidak valid.");
-    if (f.size > MAX_IMAGE_BYTES) throw new Error("Ukuran tiap gambar maksimal 2 MB.");
-    total += f.size; if (total > MAX_TOTAL_BYTES) throw new Error("Total gambar maksimal 10 MB.");
-    const bytes = new Uint8Array(await f.arrayBuffer());
-    let binary = ""; const chunk = 0x8000;
-    for (let p=0;p<bytes.length;p+=chunk) binary += String.fromCharCode(...bytes.subarray(p, Math.min(p+chunk, bytes.length)));
-    const base64 = btoa(binary);
-    images[i+1] = `data:${f.type};base64,${base64}`;
-    parts.push({inlineData:{mimeType:f.type,data:base64}});
-  }
-  return {images, parts};
+  const files=form.getAll("gambar_referensi[]").filter(x=>x instanceof File&&x.size>0);
+  if(files.length>MAX_IMAGES) throw new Error("Maksimal 10 gambar.");
+  let total=0,images={},parts=[];
+  for(let i=0;i<files.length;i++){const f=files[i];if(!ALLOWED_MIME.has(f.type)) throw new Error("Format gambar tidak valid.");if(f.size>MAX_IMAGE_BYTES) throw new Error("Ukuran tiap gambar maksimal 2 MB.");total+=f.size;if(total>MAX_TOTAL_BYTES) throw new Error("Total gambar maksimal 10 MB.");const bytes=new Uint8Array(await f.arrayBuffer());let bin="",chunk=0x8000;for(let p=0;p<bytes.length;p+=chunk) bin+=String.fromCharCode(...bytes.subarray(p,Math.min(p+chunk,bytes.length)));const base64=btoa(bin);images[i+1]=`data:${f.type};base64,${base64}`;parts.push({inlineData:{mimeType:f.type,data:base64}});}
+  return {images,parts,totalBytes:total};
 }
-function validateResult(data, pgCount, uraianCount, imageCount) {
-  if (!Array.isArray(data?.soal_pg) || !Array.isArray(data?.soal_uraian)) throw new Error("Format soal dari AI tidak valid.");
-  if (data.soal_pg.length !== pgCount || data.soal_uraian.length !== uraianCount) throw new Error("Jumlah soal dari AI tidak sesuai permintaan.");
-  const refs = [];
-  for (const x of data.soal_pg) {
-    if (!x.pertanyaan || !x.pilihan || !["a","b","c","d"].every(k => x.pilihan[k] != null) || !["a","b","c","d"].includes(String(x.kunci).toLowerCase())) throw new Error("Struktur pilihan ganda tidak lengkap.");
-    if (x.referensi_gambar != null) refs.push(Number(x.referensi_gambar));
-  }
-  for (const x of data.soal_uraian) {
-    if (!x.pertanyaan || x.kunci == null) throw new Error("Struktur soal uraian tidak lengkap.");
-    if (x.referensi_gambar != null) refs.push(Number(x.referensi_gambar));
-  }
-  if (imageCount) {
-    refs.sort((a,b)=>a-b);
-    const expected = Array.from({length:imageCount},(_,i)=>i+1);
-    if (JSON.stringify(refs) !== JSON.stringify(expected)) throw new Error("Referensi gambar AI tidak sesuai.");
-  }
-  return data;
+async function readPdf(form){
+  const file=form.get("materi_pdf"); if(!(file instanceof File)||!file.size) return {part:null,size:0};
+  if(file.type!=="application/pdf"&&!String(file.name||"").toLowerCase().endsWith(".pdf")) throw new Error("File materi harus berformat PDF.");
+  if(file.size>MAX_PDF_BYTES) throw new Error("Ukuran PDF maksimal 8 MB.");
+  const bytes=new Uint8Array(await file.arrayBuffer());let bin="",chunk=0x8000;for(let p=0;p<bytes.length;p+=chunk) bin+=String.fromCharCode(...bytes.subarray(p,Math.min(p+chunk,bytes.length)));
+  return {part:{inlineData:{mimeType:"application/pdf",data:btoa(bin)}},size:file.size};
+}
+function validateResult(data,input,imageCount){
+  const {active,counts}=input, keys={pg:"soal_pg",menjodohkan:"soal_menjodohkan",isian:"soal_isian",uraian:"soal_uraian"};
+  for(const type of Object.keys(keys)){const key=keys[type];if(active[type]&&!Array.isArray(data?.[key])) throw new Error(`Format ${type} dari AI tidak valid.`);if(!active[type]&&Array.isArray(data?.[key])&&data[key].length) throw new Error(`AI mengembalikan tipe soal yang dinonaktifkan: ${type}.`);if(active[type]&&data[key].length!==counts[type]) throw new Error(`Jumlah soal ${type} dari AI tidak sesuai permintaan.`);}
+  const refs=[],pushRef=x=>{if(x.referensi_gambar!=null) refs.push(Number(x.referensi_gambar));};
+  for(const x of data.soal_pg||[]){if(!x.pertanyaan||!x.pilihan||!["a","b","c","d"].every(k=>x.pilihan[k]!=null)||!["a","b","c","d"].includes(String(x.kunci).toLowerCase())) throw new Error("Struktur pilihan ganda tidak lengkap.");pushRef(x);}
+  for(const x of data.soal_menjodohkan||[]){if(!x.instruksi||!Array.isArray(x.kolom_a)||!Array.isArray(x.kolom_b)||!Array.isArray(x.kunci)||!x.kolom_a.length||!x.kolom_b.length) throw new Error("Struktur soal menjodohkan tidak lengkap.");const codes=new Set(x.kolom_b.map(v=>String(v.kode)));for(const p of x.kunci) if(p?.no==null||!codes.has(String(p.kode))) throw new Error("Kunci soal menjodohkan tidak valid.");pushRef(x);}
+  for(const x of data.soal_isian||[]){if(!x.pertanyaan||x.kunci==null) throw new Error("Struktur soal isian singkat tidak lengkap.");pushRef(x);}
+  for(const x of data.soal_uraian||[]){if(!x.pertanyaan||x.kunci==null) throw new Error("Struktur soal uraian tidak lengkap.");pushRef(x);}
+  if(imageCount){refs.sort((a,b)=>a-b);const expected=Array.from({length:imageCount},(_,i)=>i+1);if(JSON.stringify(refs)!==JSON.stringify(expected)) throw new Error("Referensi gambar AI tidak sesuai.");}
+  const sections=[];for(const [type,key,label] of [["pg","soal_pg","Pilihan Ganda"],["menjodohkan","soal_menjodohkan","Menjodohkan"],["isian","soal_isian","Isian Singkat"],["uraian","soal_uraian","Uraian"]]) if(active[type]) sections.push({type,label,items:data[key]});
+  return {...data,sections};
 }
 function sleep(ms) {
   return new Promise(resolve => setTimeout(resolve, ms));
@@ -412,41 +399,35 @@ export {GeminiRouter};
 
 export default {
   async fetch(request, env) {
-    const origin = request.headers.get("Origin") || "";
-    if (request.method === "OPTIONS") return new Response(null,{status:204,headers:corsHeaders(origin)});
-
-    if (request.method !== "POST") return json({ok:false,message:"Method tidak diizinkan."},405,origin);
-    try {
-      const form = await request.formData();
-      const input = validateInput(form);
-      const {images,parts:imageParts} = await readImages(form);
-      const namaUjian = {STS:"SUMATIF TENGAH SEMESTER",SAS:"SUMATIF AKHIR SEMESTER",UH:"ULANGAN HARIAN"};
-      let prompt = `Bertindaklah sebagai Guru Madrasah profesional. Buatkan soal ujian ${input.jenis} untuk mata pelajaran ${input.mapel} Kelas ${input.kelas} SD/MI. Materinya tentang: ${input.topik}.
-WAJIB menghasilkan tepat ${input.pg} soal pilihan ganda dan ${input.uraian} soal uraian. Nomor masing-masing bagian berurutan mulai dari 1.
+    const origin=request.headers.get("Origin")||"";
+    if(request.method==="OPTIONS") return new Response(null,{status:204,headers:corsHeaders(origin)});
+    if(request.method!=="POST") return json({ok:false,message:"Method tidak diizinkan."},405,origin);
+    try{
+      const form=await request.formData(),input=validateInput(form),{images,parts:imageParts,totalBytes:imageBytes}=await readImages(form),pdf=await readPdf(form);
+      if(pdf.size+imageBytes>MAX_TOTAL_BYTES) throw new Error("Total ukuran PDF dan gambar maksimal 10 MB.");
+      const namaUjian={STS:"SUMATIF TENGAH SEMESTER",SAS:"SUMATIF AKHIR SEMESTER",UH:"ULANGAN HARIAN"};
+      const requested=[["pg","Pilihan Ganda"],["menjodohkan","Menjodohkan"],["isian","Isian Singkat"],["uraian","Uraian"]].filter(x=>input.active[x[0]]);
+      const countText=requested.map(([t,l])=>`${input.counts[t]} soal ${l}`).join(", ");
+      let prompt=`Bertindaklah sebagai Guru Madrasah profesional. Buatkan soal ujian ${input.jenis} untuk mata pelajaran ${input.mapel} Kelas ${input.kelas} SD/MI. Materinya tentang: ${input.topik}.
+Jenis soal yang AKTIF HANYA: ${requested.map(x=>x[1]).join(", ")}.
+Jumlah wajib: ${countText}.
+Urutan bagian wajib: Pilihan Ganda, Menjodohkan, Isian Singkat, Uraian; hanya bagian aktif yang boleh muncul.
 Output HARUS JSON valid tanpa markdown dengan struktur:
-{"soal_pg":[{"no":1,"pertanyaan":"...","referensi_gambar":null,"pilihan":{"a":"...","b":"...","c":"...","d":"..."},"kunci":"a"}],"soal_uraian":[{"no":1,"pertanyaan":"...","referensi_gambar":null,"kunci":"..."}]}
-Bahasa sesuai anak kelas ${input.kelas} SD/MI, mendidik, jelas, tidak ambigu, dan sesuai materi yang diberikan.`;
-      if (imageParts.length) {
-        prompt += `\n\nSaya melampirkan tepat ${imageParts.length} gambar. Setiap gambar WAJIB digunakan tepat satu kali sebagai referensi satu butir soal. Isi referensi_gambar dengan nomor 1..${imageParts.length}; soal lain harus null; acak posisi soal bergambar; pertanyaan harus spesifik terhadap isi gambar.`;
-      } else prompt += "\n\nTidak ada gambar referensi. Semua referensi_gambar harus null.";
-      const payload = {contents:[{parts:[{text:prompt},...imageParts]}],generationConfig:{responseMimeType:"application/json",temperature:0.7}};
-      const router = env.GEMINI_ROUTER.getByName("gemini-global");
-      const routed = await router.generate(payload);
-      if (!routed?.ok) {
-        const err = new Error(routed?.message || "Semua Gemini API key sedang tidak tersedia.");
-        err.status = routed?.status || 429;
-        throw err;
-      }
-      const api = routed.body;
-      const raw = api?.candidates?.[0]?.content?.parts?.[0]?.text;
-      if (!raw) throw new Error("Gemini tidak mengembalikan hasil soal.");
-      const parsed = JSON.parse(raw.replace(/^\s*```json\s*/i,"").replace(/\s*```\s*$/,""));
-      const result = validateResult(parsed,input.pg,input.uraian,imageParts.length);
+{"soal_pg":[{"no":1,"pertanyaan":"...","referensi_gambar":null,"pilihan":{"a":"...","b":"...","c":"...","d":"..."},"kunci":"a"}],"soal_menjodohkan":[{"no":1,"instruksi":"Jodohkan setiap pernyataan pada Kolom A dengan jawaban yang tepat pada Kolom B.","referensi_gambar":null,"kolom_a":[{"no":1,"teks":"..."},{"no":2,"teks":"..."}],"kolom_b":[{"kode":"A","teks":"..."},{"kode":"B","teks":"..."},{"kode":"C","teks":"..."}],"kunci":[{"no":1,"kode":"B"},{"no":2,"kode":"A"}]}],"soal_isian":[{"no":1,"pertanyaan":"...","referensi_gambar":null,"kunci":"..."}],"soal_uraian":[{"no":1,"pertanyaan":"...","referensi_gambar":null,"kunci":"..."}]}
+Untuk tipe yang tidak aktif, array HARUS kosong. Nomor tiap bagian dimulai dari 1. Bahasa harus sesuai anak kelas ${input.kelas} SD/MI, mendidik, jelas, tidak ambigu, dan sesuai materi.`;
+      if(pdf.part) prompt+=`
+
+PDF TERLAMPIR ADALAH SATU-SATUNYA SUMBER FAKTA. Jangan gunakan pengetahuan umum atau informasi dari luar PDF. Setiap pertanyaan, pilihan jawaban benar, dan kunci WAJIB dapat ditemukan atau ditarik langsung dari isi PDF. Jika informasi tidak didukung PDF, jangan jadikan soal. Periksa setiap butir terhadap PDF sebelum mengembalikan JSON.`;
+      else prompt+="\nTidak ada PDF sumber. Gunakan pengetahuan yang sesuai dengan materi dan tingkat kelas.";
+      if(imageParts.length) prompt+=`\nSaya melampirkan tepat ${imageParts.length} gambar. Setiap gambar WAJIB digunakan tepat satu kali sebagai referensi satu butir soal. Isi referensi_gambar dengan nomor 1..${imageParts.length}; soal lain harus null; pertanyaan harus spesifik terhadap isi gambar.`;
+      else prompt+="\nTidak ada gambar referensi. Semua referensi_gambar harus null.";
+      const parts=[{text:prompt}];if(pdf.part) parts.push(pdf.part);parts.push(...imageParts);
+      const routed=await env.GEMINI_ROUTER.getByName("gemini-global").generate({contents:[{parts}],generationConfig:{responseMimeType:"application/json",temperature:0.7}});
+      if(!routed?.ok){const err=new Error(routed?.message||"Semua Gemini API key sedang tidak tersedia.");err.status=routed?.status||429;throw err;}
+      const raw=routed.body?.candidates?.[0]?.content?.parts?.[0]?.text;if(!raw) throw new Error("Gemini tidak mengembalikan hasil soal.");
+      const parsed=JSON.parse(raw.replace(/^\s*\`\`\`json\s*/i,"").replace(/\s*\`\`\`\s*$/,""));
+      const result=validateResult(parsed,input,imageParts.length);
       return json({ok:true,data:{...result,images,mapel:input.mapel,kelas:input.kelas,judulLengkap:`SOAL ${namaUjian[input.jenis]} ${input.semester.toUpperCase()}`}},200,origin);
-    } catch (e) {
-      console.error("MIMUSA", e?.message || e);
-      const status = e?.status === 429 ? 429 : 400;
-      return json({ok:false,message: status===429 ? "Batas penggunaan Gemini sedang tercapai. Silakan tunggu sebentar lalu coba lagi." : (e?.message || "Generasi soal gagal.")},status,origin);
-    }
+    }catch(e){console.error("MIMUSA",e?.message||e);const status=e?.status===429?429:400;return json({ok:false,message:status===429?"Batas penggunaan Gemini sedang tercapai. Silakan tunggu sebentar lalu coba lagi.":(e?.message||"Generasi soal gagal.")},status,origin);}
   }
 };
