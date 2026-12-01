@@ -27,6 +27,15 @@ const form = document.getElementById("generatorForm");
 const busy = document.getElementById("busy");
 const errorBox = document.getElementById("errorBox");
 const submitBtn = document.getElementById("submitBtn");
+const questionTypeToggles = Array.from(document.querySelectorAll(".question-type-toggle"));
+function syncQuestionTypeInputs() {
+  questionTypeToggles.forEach(toggle => {
+    const input = form.querySelector(`[data-toggle="${toggle.name}"]`);
+    if (input) input.disabled = !toggle.checked;
+  });
+}
+questionTypeToggles.forEach(toggle => toggle.addEventListener("change", syncQuestionTypeInputs));
+syncQuestionTypeInputs();
 
 let selectedInstitution = "";
 try {
@@ -123,62 +132,29 @@ function esc(value) {
 }
 
 function renderPrintPage(payload, institution) {
-  const d = payload.data;
-  const images = d.images || {};
-  const pg = d.soal_pg || [];
-  const uraian = d.soal_uraian || [];
-  const title = esc(d.judulLengkap);
-  const mapel = esc(d.mapel);
-  const kelas = esc(d.kelas);
-
-  const pgHtml = pg.map(item => {
-    const ref = Number(item.referensi_gambar || 0);
-    const image = ref && images[ref] ? `<div style="margin-bottom:5px;"><strong>Perhatikan Gambar ${ref} berikut ini !</strong></div>
-      <div style="margin:8px 0;"><img src="${images[ref]}" alt="Gambar Referensi Soal PG" style="max-width:260px;max-height:180px;border-radius:8px;border:1px solid #ccc;object-fit:contain;"></div>` : "";
-    return `<li style="margin-bottom:15px;">${image}<div style="margin-bottom:5px;">${esc(item.pertanyaan)}</div><ol type="a" style="margin-top:5px;"><li>${esc(item.pilihan?.a ?? "-")}</li><li>${esc(item.pilihan?.b ?? "-")}</li><li>${esc(item.pilihan?.c ?? "-")}</li><li>${esc(item.pilihan?.d ?? "-")}</li></ol></li>`;
+  const d = payload.data, images = d.images || {}, sections = Array.isArray(d.sections) ? d.sections : [];
+  const title=esc(d.judulLengkap), mapel=esc(d.mapel), kelas=esc(d.kelas);
+  const toRoman=n=>{const v=[[10,"X"],[9,"IX"],[5,"V"],[4,"IV"],[1,"I"]];let o="";for(const [x,r] of v)while(n>=x){o+=r;n-=x}return o};
+  const imageHtml=(item,alt)=>{const ref=Number(item?.referensi_gambar||0);return ref&&images[ref]?`<div style="margin-bottom:5px;"><strong>Perhatikan Gambar ${ref} berikut ini!</strong></div><div style="margin:8px 0;"><img src="${images[ref]}" alt="${alt}" style="max-width:260px;max-height:180px;border-radius:8px;border:1px solid #ccc;object-fit:contain;"></div>`:""};
+  const renderItems=(type,items)=>{
+    if(type==="pg") return items.map(x=>`<li style="margin-bottom:15px;">${imageHtml(x,"Gambar Referensi Soal Pilihan Ganda")}<div style="margin-bottom:5px;">${esc(x.pertanyaan)}</div><ol type="a" style="margin-top:5px;"><li>${esc(x.pilihan?.a??"-")}</li><li>${esc(x.pilihan?.b??"-")}</li><li>${esc(x.pilihan?.c??"-")}</li><li>${esc(x.pilihan?.d??"-")}</li></ol></li>`).join("");
+    if(type==="menjodohkan") return items.map(x=>`<li style="margin-bottom:15px;">${imageHtml(x,"Gambar Referensi Soal Menjodohkan")}<div style="margin-bottom:8px;">${esc(x.instruksi||"Jodohkan setiap pernyataan pada Kolom A dengan jawaban yang tepat pada Kolom B.")}</div><table style="width:100%;border-collapse:collapse;margin:8px 0 12px;"><tr><th style="border:1px solid #333;padding:6px;width:50%;">Kolom A</th><th style="border:1px solid #333;padding:6px;">Kolom B</th></tr><tr><td style="border:1px solid #333;padding:8px;vertical-align:top;">${(x.kolom_a||[]).map(a=>`<div style="margin-bottom:6px;"><b>${esc(a.no)}.</b> ${esc(a.teks)}</div>`).join("")}</td><td style="border:1px solid #333;padding:8px;vertical-align:top;">${(x.kolom_b||[]).map(b=>`<div style="margin-bottom:6px;"><b>${esc(b.kode)}.</b> ${esc(b.teks)}</div>`).join("")}</td></tr></table></li>`).join("");
+    return items.map(x=>`<li style="margin-bottom:15px;">${imageHtml(x,"Gambar Referensi Soal")}<div style="margin-bottom:5px;">${esc(x.pertanyaan)}</div></li>`).join("");
+  };
+  const instruction={pg:"Berilah tanda silang (x) pada huruf a, b, c, atau d pada jawaban yang benar!",menjodohkan:"Jodohkan setiap pernyataan pada Kolom A dengan jawaban yang tepat pada Kolom B!",isian:"Isilah titik-titik di bawah ini dengan jawaban yang tepat!",uraian:"Jawablah pertanyaan di bawah ini dengan benar!"};
+  const label={pg:"Pilihan Ganda",menjodohkan:"Menjodohkan",isian:"Isian Singkat",uraian:"Uraian"};
+  const sectionsHtml=sections.map((s,i)=>`<div class="soal-section"><b>${toRoman(i+1)}. ${instruction[s.type]||"Jawablah pertanyaan berikut dengan benar!"}</b><ol class="${s.type==="pg"?"two-columns-list":""}">${renderItems(s.type,s.items||[])}</ol></div>`).join("");
+  const answers=sections.map((s,i)=>{
+    const items=s.items||[];
+    let body;
+    if(s.type==="pg") body=items.map(x=>`${esc(x.no)}. ${esc(String(x.kunci||"").toUpperCase())}`).join(" | ");
+    else if(s.type==="menjodohkan") body=items.map(x=>`${esc(x.no)}. ${(x.kunci||[]).map(p=>`${esc(p.no)}-${esc(p.kode)}`).join(", ")}`).join(" | ");
+    else body=`<ol>${items.map(x=>`<li>${esc(x.kunci)}</li>`).join("")}</ol>`;
+    return `<div style="margin-bottom:15px;"><b>${toRoman(i+1)}. ${label[s.type]||s.type}</b><br>${body}</div>`;
   }).join("");
-
-  const uraianHtml = uraian.map(item => {
-    const ref = Number(item.referensi_gambar || 0);
-    const image = ref && images[ref] ? `<div style="margin-bottom:5px;"><strong>Perhatikan Gambar ${ref} berikut ini !</strong></div>
-      <div style="margin:8px 0;"><img src="${images[ref]}" alt="Gambar Referensi Soal Uraian" style="max-width:260px;max-height:180px;border-radius:8px;border:1px solid #ccc;object-fit:contain;"></div>` : "";
-    return `<li style="margin-bottom:15px;">${image}<div style="margin-bottom:5px;">${esc(item.pertanyaan)}</div></li>`;
-  }).join("");
-
-  const pgKeys = pg.map(item => `${esc(item.no)}. ${esc(String(item.kunci || "").toUpperCase())} |`).join(" ");
-  const answerHtml = uraian.map(item => `<li>${esc(item.kunci)}</li>`).join("");
-  const logoHtml = institution.logo
-    ? `<img src="${institution.logo}" alt="Logo MI Muhammadiyah" width="120" onerror="this.style.display='none'">`
-    : `<div style="width:120px;height:100px;display:flex;align-items:center;justify-content:center;font-size:48px;">🏫</div>`;
-  const addressHtml = institution.address2
-    ? `${esc(institution.address1)}<br><small>${esc(institution.address2)}</small>`
-    : `${esc(institution.address1)}`;
-
-  return `<!DOCTYPE html><html lang="id"><head><meta charset="UTF-8"><title>Cetak Soal ${mapel}</title>
-<style>
-body{font-family:'Times New Roman',serif;max-width:215mm;margin:0 auto;padding:20px}
-@page{margin-top:10mm;margin-bottom:20mm;margin-left:20mm;margin-right:25mm}
-.kop-table{width:100%;border-bottom:3px solid black;margin-bottom:20px;border-collapse:collapse}
-.kop-table td{vertical-align:middle;padding-bottom:10px}.kop-table h3,.kop-table h4,.kop-table h5{margin:2px 0}.kop-table h5{font-weight:normal}
-.judul-ujian{text-align:center;font-weight:bold;margin-bottom:20px;text-transform:uppercase}.identitas-ujian{width:100%;margin-bottom:20px;font-weight:bold;border-bottom:1px solid black;padding-bottom:10px}
-.soal-section{margin-top:15px;width:100%;max-width:100%}.page-break{page-break-after:always}
-@media print{.no-print{display:none!important}body{width:100%;max-width:100%}}
-.two-columns-list{column-count:2;column-gap:1.5cm;width:100%;max-width:100%;box-sizing:border-box;word-wrap:break-word;overflow-wrap:break-word}
-.two-columns-list>li{break-inside:avoid;page-break-inside:avoid;-webkit-column-break-inside:avoid;margin-bottom:20px;padding-right:15px;white-space:normal}
-.two-columns-list>li>ol{padding-inline-start:18px;margin-top:5px}
-.soal-section>ol:not(.two-columns-list){width:100%;max-width:100%;box-sizing:border-box;word-wrap:break-word;overflow-wrap:break-word;padding-right:15px}
-.soal-section>ol:not(.two-columns-list)>li{white-space:normal;margin-bottom:15px}
-</style></head><body>
-<div class="no-print" style="margin-bottom:20px;display:flex;gap:10px;"><button onclick="window.print()" style="padding:10px;cursor:pointer;font-size:14px;">🖨️ Cetak / Simpan PDF</button></div>
-<div id="source-html">
-<table class="kop-table"><tr><td width="120" align="center">${logoHtml}</td>
-<td align="center" style="padding-left:4px;"><h4>MAJELIS PENDIDIKAN DASAR MENENGAH DAN PNF</h4><h4>MUHAMMADIYAH KECAMATAN RANDUAGUNG</h4><h4>${esc(institution.name)}</h4>${addressHtml}</td></tr></table>
-<div class="judul-ujian">${title}</div>
-<table class="identitas-ujian"><tr><td width="150">MATA PELAJARAN</td><td width="10">:</td><td width="250">${mapel.toUpperCase()}</td><td width="100">NAMA</td><td width="10">:</td><td>.........................</td></tr>
-<tr><td>KELAS</td><td>:</td><td>${kelas}</td><td>NILAI</td><td>:</td><td>.........................</td></tr>
-<tr><td>HARI/TGL</td><td>:</td><td>........................................</td><td></td><td></td><td></td></tr></table>
-<div class="soal-section"><b>I. Berilah tanda silang (x) pada huruf a, b, c, atau d pada jawaban yang benar!</b><ol class="two-columns-list">${pgHtml}</ol></div>
-<div class="soal-section"><b>II. Jawablah pertanyaan di bawah ini dengan benar!</b><ol>${uraianHtml}</ol></div>
-<div class="page-break"></div><div class="no-print" style="margin-top:50px;border:1px dashed red;padding:20px;"><h3>Kunci Jawaban (Hanya untuk Guru)</h3><b>Pilihan Ganda:</b><br>${pgKeys}<br><br><b>Uraian:</b><br><ol>${answerHtml}</ol></div>
-</div></body></html>`;
+  const logoHtml=institution.logo?`<img src="${institution.logo}" alt="Logo MI Muhammadiyah" width="120" onerror="this.style.display='none'">`:`<div style="width:120px;height:100px;display:flex;align-items:center;justify-content:center;font-size:48px;">🏫</div>`;
+  const addressHtml=institution.address2?`${esc(institution.address1)}<br><small>${esc(institution.address2)}</small>`:`${esc(institution.address1)}`;
+  return `<!DOCTYPE html><html lang="id"><head><meta charset="UTF-8"><title>Cetak Soal ${mapel}</title><style>
+body{font-family:'Times New Roman',serif;max-width:215mm;margin:0 auto;padding:20px}@page{margin-top:10mm;margin-bottom:20mm;margin-left:20mm;margin-right:25mm}.kop-table{width:100%;border-bottom:3px solid black;margin-bottom:20px;border-collapse:collapse}.kop-table td{vertical-align:middle;padding-bottom:10px}.kop-table h3,.kop-table h4,.kop-table h5{margin:2px 0}.kop-table h5{font-weight:normal}.judul-ujian{text-align:center;font-weight:bold;margin-bottom:20px;text-transform:uppercase}.identitas-ujian{width:100%;margin-bottom:20px;font-weight:bold;border-bottom:1px solid black;padding-bottom:10px}.soal-section{margin-top:15px;width:100%;max-width:100%}.page-break{page-break-after:always}@media print{.no-print{display:none!important}body{width:100%;max-width:100%}}.two-columns-list{column-count:2;column-gap:1.5cm;width:100%;max-width:100%;box-sizing:border-box;word-wrap:break-word;overflow-wrap:break-word}.two-columns-list>li{break-inside:avoid;page-break-inside:avoid;-webkit-column-break-inside:avoid;margin-bottom:20px;padding-right:15px;white-space:normal}.two-columns-list>li>ol{padding-inline-start:18px;margin-top:5px}.soal-section>ol:not(.two-columns-list){width:100%;max-width:100%;box-sizing:border-box;word-wrap:break-word;overflow-wrap:break-word;padding-right:15px}.soal-section>ol:not(.two-columns-list)>li{white-space:normal;margin-bottom:15px}
+</style></head><body><div class="no-print" style="margin-bottom:20px;"><button onclick="window.print()" style="padding:10px;cursor:pointer;font-size:14px;">🖨️ Cetak / Simpan PDF</button></div><div id="source-html"><table class="kop-table"><tr><td width="120" align="center">${logoHtml}</td><td align="center" style="padding-left:4px;"><h4>MAJELIS PENDIDIKAN DASAR MENENGAH DAN PNF</h4><h4>MUHAMMADIYAH KECAMATAN RANDUAGUNG</h4><h4>${esc(institution.name)}</h4>${addressHtml}</td></tr></table><div class="judul-ujian">${title}</div><table class="identitas-ujian"><tr><td width="150">MATA PELAJARAN</td><td width="10">:</td><td width="250">${mapel.toUpperCase()}</td><td width="100">NAMA</td><td width="10">:</td><td>.........................</td></tr><tr><td>KELAS</td><td>:</td><td>${kelas}</td><td>NILAI</td><td>:</td><td>.........................</td></tr><tr><td>HARI/TGL</td><td>:</td><td>........................................</td><td></td><td></td><td></td></tr></table>${sectionsHtml}<div class="page-break"></div><div class="no-print" style="margin-top:50px;border:1px dashed red;padding:20px;"><h3>Kunci Jawaban (Hanya untuk Guru)</h3>${answers}</div></div></body></html>`;
 }
