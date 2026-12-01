@@ -138,21 +138,31 @@ function renderPrintPage(payload, institution) {
   const imageHtml=(item,alt)=>{const ref=Number(item?.referensi_gambar||0);return ref&&images[ref]?`<div style="margin-bottom:5px;"><strong>Perhatikan Gambar ${ref} berikut ini!</strong></div><div style="margin:8px 0;"><img src="${images[ref]}" alt="${alt}" style="max-width:260px;max-height:180px;border-radius:8px;border:1px solid #ccc;object-fit:contain;"></div>`:""};
   const renderItems=(type,items)=>{
     if(type==="pg") return items.map(x=>`<li style="margin-bottom:15px;">${imageHtml(x,"Gambar Referensi Soal Pilihan Ganda")}<div style="margin-bottom:5px;">${esc(x.pertanyaan)}</div><ol type="a" style="margin-top:5px;"><li>${esc(x.pilihan?.a??"-")}</li><li>${esc(x.pilihan?.b??"-")}</li><li>${esc(x.pilihan?.c??"-")}</li><li>${esc(x.pilihan?.d??"-")}</li></ol></li>`).join("");
-    if(type==="menjodohkan"){const x=items[0]||{};return `<li style="margin-bottom:15px;list-style:none;margin-left:-20px;">${imageHtml(x,"Gambar Referensi Soal Menjodohkan")}<div style="margin-bottom:8px;">${esc(x.instruksi||"Jodohkan setiap pernyataan pada Kolom A dengan jawaban yang tepat pada Kolom B.")}</div><table class="matching-table"><thead><tr><th>Kolom A</th><th>Kolom B</th></tr></thead><tbody><tr><td><div class="matching-list">${(x.kolom_a||[]).map(a=>`<div class="matching-item"><b>${esc(a.no)}.</b> ${esc(a.teks)}</div>`).join("")}</div></td><td><div class="matching-list">${(x.kolom_b||[]).map(b=>`<div class="matching-item"><b>${esc(b.kode)}.</b> ${esc(b.teks)}</div>`).join("")}</div></td></tr></tbody></table></li>`;}
-    if(type==="isian") return items.map(x=>{let q=String(x.pertanyaan??"");const blank=/([_.-]{3,}|…{2,})/g;let hadBlank=blank.test(q);blank.lastIndex=0;q=q.replace(blank,'<span class="isian-dots">............................</span>');const safe=esc(q).replace(/&lt;span class="isian-dots"&gt;............................&lt;\/span&gt;/g,'<span class="isian-dots">............................</span>');return `<li style="margin-bottom:15px;">${imageHtml(x,"Gambar Referensi Soal Isian Singkat")}<div style="margin-bottom:5px;">${safe}${hadBlank?"":' <span class="isian-dots">............................</span>'}</div></li>`;}).join("");
+    if(type==="menjodohkan"){const x=items[0]||{};return `<li style="margin-bottom:15px;list-style:none;margin-left:-20px;">${imageHtml(x,"Gambar Referensi Soal Menjodohkan")}<div style="margin-bottom:8px;">${esc(x.instruksi||"Jodohkan setiap pernyataan pada Kolom A dengan jawaban yang tepat pada Kolom B.")}</div><table class="matching-table"><thead><tr><th>Kolom A</th><th>Kolom B</th></tr></thead><tbody><tr><td class="matching-col-a"><div class="matching-list">${(x.kolom_a||[]).map(a=>`<div class="matching-item"><b>${esc(a.no)}.</b> ${esc(a.teks)}</div>`).join("")}</div></td><td class="matching-col-b"><div class="matching-list">${(x.kolom_b||[]).map(b=>`<div class="matching-item"><b>${esc(b.kode)}.</b> ${esc(b.teks)}</div>`).join("")}</div></td></tr></tbody></table></li>`;}
+    if(type==="isian") return items.map(x=>{let q=String(x.pertanyaan??"");const blank=/([_.-]{3,}|…{2,})/g;const hadBlank=blank.test(q);q=q.replace(blank,"............................");const safe=esc(q);return `<li style="margin-bottom:15px;">${imageHtml(x,"Gambar Referensi Soal Isian Singkat")}<div style="margin-bottom:5px;">${safe}${hadBlank?"":" ............................"}</div></li>`;}).join("");
     return items.map(x=>`<li style="margin-bottom:15px;">${imageHtml(x,"Gambar Referensi Soal")}<div style="margin-bottom:5px;">${esc(x.pertanyaan)}</div></li>`).join("");
   };
   const printStyles=`<style>
-    .matching-table{width:100%;border-collapse:collapse;table-layout:fixed;margin:8px 0 12px;border:1px solid #333;}
-    .matching-table th,.matching-table td{border:1px solid #333 !important;box-sizing:border-box;}
-    .matching-table th{padding:6px;text-align:center;width:55%;}
-    .matching-table th+th{width:45%;}
+    .matching-table{width:100%;max-width:100%;border-collapse:separate;border-spacing:0;table-layout:fixed;margin:8px 0 12px;border:1px solid #333;box-sizing:border-box;}
+    .matching-table th,.matching-table td{box-sizing:border-box;}
+    .matching-table th{padding:6px;text-align:center;width:55%;border-bottom:1px solid #333;}
+    .matching-table th+th{width:45%;border-left:1px solid #333;}
     .matching-table td{padding:0;vertical-align:top;}
-    .matching-list{width:100%;}
-    .matching-item{padding:7px;line-height:1.35;border-bottom:1px solid #333;word-break:break-word;box-sizing:border-box;}
+    .matching-table .matching-col-a{width:55%;border-right:1px solid #333;}
+    .matching-table .matching-col-b{width:45%;border-right:0;}
+    .matching-list{display:block;width:100%;box-sizing:border-box;}
+    .matching-item{display:block;width:100%;padding:7px;line-height:1.35;border-bottom:1px solid #333;word-break:break-word;box-sizing:border-box;}
     .matching-item:last-child{border-bottom:0;}
     .isian-dots{white-space:nowrap;letter-spacing:1px;}
-    @media print{.matching-table{border:1px solid #000 !important;} .matching-table th,.matching-table td{border:1px solid #000 !important;} .matching-item{border-bottom:1px solid #000;}}
+    @media print{
+      .matching-table{width:100% !important;max-width:100% !important;border:1px solid #000 !important;border-collapse:separate !important;border-spacing:0 !important;}
+      .matching-table th{border-bottom:1px solid #000 !important;}
+      .matching-table th+th{border-left:1px solid #000 !important;}
+      .matching-table .matching-col-a{border-right:1px solid #000 !important;}
+      .matching-table .matching-col-b{border-right:0 !important;}
+      .matching-item{border-bottom:1px solid #000 !important;}
+      .matching-item:last-child{border-bottom:0 !important;}
+    }
   </style>`;
   const instruction={pg:"Berilah tanda silang (x) pada huruf a, b, c, atau d pada jawaban yang benar!",menjodohkan:"Jodohkan setiap pernyataan pada Kolom A dengan jawaban yang tepat pada Kolom B!",isian:"Isilah titik-titik di bawah ini dengan jawaban yang tepat!",uraian:"Jawablah pertanyaan di bawah ini dengan benar!"};
   const label={pg:"Pilihan Ganda",menjodohkan:"Menjodohkan",isian:"Isian Singkat",uraian:"Uraian"};
