@@ -2,10 +2,17 @@ import { DurableObject } from "cloudflare:workers";
 
 // Gemini 2.5 Flash is no longer available to new users. Use current models
 // and keep a fallback because Gemini capacity can vary by model/time.
+// For this free-tier question generator, prefer the lightweight model first.
+// It is the direct migration target for Gemini 2.5 Flash and is generally
+// better suited to large PDF + many-question requests than 3.8 Flash.
 const MODEL_CANDIDATES = [
-  { name: "gemini-3.8-flash", thinkingLevel: "LOW" },
-  { name: "gemini-3.5-flash-lite", thinkingLevel: null }
+  { name: "gemini-3.5-flash-lite", thinkingLevel: null },
+  { name: "gemini-3.6-flash", thinkingLevel: "LOW" },
+  { name: "gemini-3.8-flash", thinkingLevel: "LOW" }
 ];
+
+const GEMINI_ATTEMPT_TIMEOUT_MS = 45_000;
+const GEMINI_TOTAL_BUDGET_MS = 90_000;
 
 function geminiUrl(model) {
   return `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
@@ -14,7 +21,7 @@ function geminiUrl(model) {
 function generationConfigFor(model) {
   const config = {
     responseMimeType: "application/json",
-    maxOutputTokens: 32768
+    maxOutputTokens: 12288
   };
   // Gemini 3.8 Flash uses reasoning by default. Low keeps this document
   // generation workload responsive while still allowing the model to reason.
@@ -282,6 +289,7 @@ class GeminiRouter extends DurableObject {
 
   async callGemini(payload, initialKeyIndex, reservedKeys) {
     const keys = getGeminiKeys(this.env);
+    const deadline = Date.now() + GEMINI_TOTAL_BUDGET_MS;
     let keyIndex = initialKeyIndex;
     const triedKeys = new Set();
     let lastError = null;
@@ -297,14 +305,21 @@ class GeminiRouter extends DurableObject {
       // on the same API key. This avoids wasting all keys when a model itself
       // is temporarily unavailable or overloaded.
       for (const modelConfig of MODEL_CANDIDATES) {
+        if (Date.now() >= deadline) break;
         const model = modelConfig.name;
         let modelFailedTransiently = false;
 
         for (let attempt = 0; attempt < 2; attempt++) {
+          if (Date.now() >= deadline) break;
           const startedAt = Date.now();
 
           try {
-            const response = await fetch(geminiUrl(model), {
+            const controller = new AbortController();
+            const timeoutId = setTimeout(() => controller.abort(), GEMINI_ATTEMPT_TIMEOUT_MS);
+
+            let response;
+            try {
+              response = await fetch(geminiUrl(model), {
               method: "POST",
               headers: {
                 "Content-Type": "application/json",
@@ -313,8 +328,12 @@ class GeminiRouter extends DurableObject {
               body: JSON.stringify({
                 ...payload,
                 generationConfig: generationConfigFor(model)
-              })
-            });
+              }),
+              signal: controller.signal
+              });
+            } finally {
+              clearTimeout(timeoutId);
+            }
 
             const body = await response.json().catch(() => null);
             const durationMs = Date.now() - startedAt;
@@ -463,6 +482,8 @@ class GeminiRouter extends DurableObject {
         this.keyCooldowns.set(key.index, Date.now() + KEY_COOLDOWN_MS);
       }
 
+      if (Date.now() >= deadline) break;
+
       const next = this.pickReadyKey(reservedKeys);
       if (next === null) {
         await sleep(250);
@@ -514,6 +535,17 @@ PDF TERLAMPIR ADALAH SATU-SATUNYA SUMBER FAKTA. Jangan gunakan pengetahuan umum 
       const parsed=JSON.parse(raw.replace(/^\s*\`\`\`json\s*/i,"").replace(/\s*\`\`\`\s*$/,""));
       const result=validateResult(parsed,input,imageParts.length);
       return json({ok:true,data:{...result,images,mapel:input.mapel,kelas:input.kelas,judulLengkap:`SOAL ${namaUjian[input.jenis]} ${input.semester.toUpperCase()}`}},200,origin);
-    }catch(e){console.error("MIMUSA",e?.message||e);const status=e?.status===429?429:400;return json({ok:false,message:status===429?"Batas penggunaan Gemini sedang tercapai. Silakan tunggu sebentar lalu coba lagi.":(e?.message||"Generasi soal gagal.")},status,origin);}
+    }catch(e){
+      console.error("MIMUSA",e?.message||e);
+      const status = [429,503,504].includes(e?.status) ? e.status : 400;
+      const message = status===429
+        ? "Batas penggunaan Gemini sedang tercapai. Silakan tunggu sebentar lalu coba lagi."
+        : status===503
+          ? "Gemini sedang sibuk memproses materi. Coba kurangi jumlah soal atau gunakan PDF yang lebih ringkas."
+          : status===504
+            ? "Waktu pemrosesan materi terlalu lama. Coba kurangi jumlah soal atau gunakan PDF yang lebih ringkas."
+            : (e?.message||"Generasi soal gagal.");
+      return json({ok:false,message},status,origin);
+    }
   }
 };
